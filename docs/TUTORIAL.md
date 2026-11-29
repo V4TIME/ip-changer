@@ -53,9 +53,20 @@ Useful installer flags:
 | Flag | Meaning |
 |------|---------|
 | `--interval 5m` | Set the first rotation interval. |
+| `--mode MODE` | Rotation strategy: `auto` (default), `control` or `socks`. |
 | `--user NAME` | Install for a specific account when run as root. |
 | `--no-service` | Install the CLI/panel only; do not start a daemon. |
+| `--skip-packages` | Use Tor/Python that are already installed. |
 | `--dry-run` | Show the plan without changing anything. |
+
+Orbot users do not need a local Tor daemon:
+
+```bash
+./install.sh --skip-packages --mode socks --no-service
+```
+
+Enable Orbot's VPN mode and its SOCKS proxy on `127.0.0.1:9050`, then run
+`ipchanger start`. The control port is not used in this setup.
 
 If the installer added you to a Tor group, log out and back in once (or run
 `newgrp debian-tor`) so your shell can read the cookie.

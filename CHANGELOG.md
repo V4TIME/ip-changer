@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.3.2 - 2026-11-29
+
+- Setup is easier and fails earlier:
+  - `install.sh --mode {auto,control,socks}` picks the rotation strategy.
+  - `install.sh --skip-packages` uses Tor/Python that are already installed.
+  - Interval and mode are validated before packages, files or torrc change.
+  - Orbot users can install without a local Tor daemon:
+    `./install.sh --skip-packages --mode socks --no-service`.
+  - Termux installs `termux-services` separately, so a missing optional package
+    no longer aborts the whole install.
+  - macOS creates the torrc when Homebrew has not, and the installer refuses to
+    run Homebrew as root.
+  - The wrapper and helper scripts use the detected Python interpreter
+    (`python3` or `python`), not a hardcoded `python3`.
+  - Copied `__pycache__` directories are removed and the PATH hint shows the
+    exact `export` line.
+- `uninstall.sh` now removes system installs with the right privileges, finds
+  per-user installs when run as root, and falls back to the installed copy of
+  `configure_tor.py` if the clone is gone.
+- `get.sh` invokes `install.sh` through `bash`, so a tarball that lost the
+  executable bit still installs.
+- `doctor` no longer reports `FAIL` for a missing `tor` binary when a working
+  control or SOCKS endpoint exists; it reports `WARN` and explains that the
+  binary is only needed to start Tor locally. The Tor-group warning is only
+  shown when the control port is actually in use, and an uninstalled systemd
+  unit is `INFO`, not `WARN`.
+- `status --json` now includes `rotation_mode`.
+- SOCKS rotation offers only username/password when credentials are supplied,
+  so a proxy cannot silently choose no-auth and drop the circuit isolation.
+  String booleans such as `"IsTor": "false"` are parsed correctly.
+- The systemd unit treats its state directories as optional, so a first start
+  cannot fail because `~/.local/state/ipchanger` does not exist yet.
+
 ## 1.3.1 - 2026-11-26
 
 - Removed the Android note app (`noteapp/`), its Kivy/Buildozer configuration,

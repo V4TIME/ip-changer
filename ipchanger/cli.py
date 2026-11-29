@@ -79,6 +79,7 @@ def _state_payload(config: Config, config_file: Path | None) -> dict[str, Any]:
         "interval": config.interval,
         "interval_human": format_duration(config.interval),
         "jitter": config.jitter,
+        "rotation_mode": config.rotation_mode,
         "last_ip": state.last_ip,
         "previous_ip": state.previous_ip,
         "is_tor": state.last_is_tor,

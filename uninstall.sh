@@ -38,6 +38,15 @@ run() {
     fi
 }
 
+remove_path() {
+    local path="$1"
+    if [ "$DRY_RUN" -eq 1 ] || [ -w "$(dirname "$path")" ]; then
+        run rm -rf "$path"
+    else
+        run "${SUDO[@]}" rm -rf "$path"
+    fi
+}
+
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --user)
@@ -120,8 +129,13 @@ else
         TORRC="/etc/tor/torrc"
     fi
     if [ "$EUID_VALUE" -ne 0 ]; then
-        INSTALL_DIR="$TARGET_HOME/.local/share/ip-changer"
-        BIN_DIR="$TARGET_HOME/.local/bin"
+        if [ -d /opt/ip-changer ]; then
+            INSTALL_DIR="/opt/ip-changer"
+            BIN_DIR="/usr/local/bin"
+        else
+            INSTALL_DIR="$TARGET_HOME/.local/share/ip-changer"
+            BIN_DIR="$TARGET_HOME/.local/bin"
+        fi
     elif [ "$TARGET_USER" != "root" ] && [ ! -d "$INSTALL_DIR" ] \
         && [ -d "$TARGET_HOME/.local/share/ip-changer" ]; then
         INSTALL_DIR="$TARGET_HOME/.local/share/ip-changer"
@@ -145,22 +159,29 @@ else
 fi
 
 log "Removing the managed torrc block..."
-if [ -f "$TORRC" ]; then
+CONFIGURE_TOR="$SCRIPT_DIR/scripts/configure_tor.py"
+[ -f "$CONFIGURE_TOR" ] || CONFIGURE_TOR="$INSTALL_DIR/scripts/configure_tor.py"
+PYTHON_BIN="$(command -v python3 || command -v python || true)"
+if [ -f "$TORRC" ] && [ -f "$CONFIGURE_TOR" ] && [ -n "$PYTHON_BIN" ]; then
     if [ "$IS_TERMUX" -eq 1 ]; then
-        run python3 "$SCRIPT_DIR/scripts/configure_tor.py" "$TORRC" --remove || warn "could not update torrc"
+        run "$PYTHON_BIN" "$CONFIGURE_TOR" "$TORRC" --remove || warn "could not update torrc"
     else
-        run "${SUDO[@]}" python3 "$SCRIPT_DIR/scripts/configure_tor.py" "$TORRC" --remove || warn "could not update torrc"
+        run "${SUDO[@]}" "$PYTHON_BIN" "$CONFIGURE_TOR" "$TORRC" --remove || warn "could not update torrc"
     fi
+elif [ ! -f "$CONFIGURE_TOR" ]; then
+    warn "configure_tor.py not found; leaving $TORRC unchanged"
+elif [ -z "$PYTHON_BIN" ]; then
+    warn "python not found; leaving $TORRC unchanged"
 fi
 
 log "Removing files..."
-run rm -f "$BIN_DIR/ipchanger"
-run rm -rf "$INSTALL_DIR"
+remove_path "$BIN_DIR/ipchanger"
+remove_path "$INSTALL_DIR"
 
 if [ "$PURGE" -eq 1 ]; then
     log "Purging configuration, state and logs..."
-    run rm -rf "${XDG_CONFIG_HOME:-$TARGET_HOME/.config}/ipchanger"
-    run rm -rf "${XDG_STATE_HOME:-$TARGET_HOME/.local/state}/ipchanger"
+    remove_path "${XDG_CONFIG_HOME:-$TARGET_HOME/.config}/ipchanger"
+    remove_path "${XDG_STATE_HOME:-$TARGET_HOME/.local/state}/ipchanger"
 fi
 
 if [ "$IS_TERMUX" -eq 0 ] && [ "$OS_NAME" = "Linux" ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then

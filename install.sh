@@ -15,6 +15,8 @@ TOR_GROUP=""
 CONTROL_PORT=9051
 SOCKS_PORT=9050
 IS_TERMUX=0
+MODE=""
+SKIP_PACKAGES=0
 
 usage() {
     cat <<'EOF'
@@ -25,8 +27,10 @@ Usage:
 
 Options:
   --interval TIME      rotation interval (90, 5m, 1h30m; default 5m)
+  --mode MODE          rotation mode: auto (default), control or socks
   --user USER          install for USER when run as root
   --no-service         install files and config, do not enable a service
+  --skip-packages      do not install tor/python; use what is already present
   --dry-run            show the detected plan, change nothing
   -h, --help           show this help
 
@@ -34,6 +38,8 @@ Examples:
   sudo ./install.sh --interval 5m
   ./install.sh --interval 2m                 # normal user, uses sudo
   ./install.sh --no-service --interval 10m   # just install the CLI/panel
+  ./install.sh --mode socks                  # Orbot / SOCKS-only rotation
+  ./install.sh --skip-packages               # packages already installed
   ./install.sh --dry-run
 
 Termux:
@@ -41,6 +47,11 @@ Termux:
   # No root or systemd is required. The installer uses termux-services if
   # available, otherwise it starts Tor in the background and prints the
   # one-line command to keep it running after a reboot.
+
+Termux with Orbot (no local Tor daemon):
+  ./install.sh --skip-packages --mode socks --no-service
+  # In Orbot enable VPN mode and the SOCKS proxy on 127.0.0.1:9050, then:
+  ipchanger start
 EOF
 }
 
@@ -55,6 +66,53 @@ run() {
     else
         "$@"
     fi
+}
+
+# Return the interval in seconds, or fail. Mirrors ipchanger.config.parse_duration
+# for the forms the installer documents, without requiring Python yet.
+interval_seconds() {
+    local value total=0 rest num unit mult
+    value="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    if [[ "$value" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+        printf '%.0f' "$value"
+        return 0
+    fi
+    if [[ "$value" =~ ^[0-9]+:[0-9]+(:[0-9]+)?$ ]]; then
+        awk -F: '{
+            if (NF == 2) print $1 * 60 + $2;
+            else print $1 * 3600 + $2 * 60 + $3;
+        }' <<<"$value"
+        return 0
+    fi
+    [[ "$value" =~ ^([0-9]+([.][0-9]+)?[smhd])+$ ]] || return 1
+    rest="$value"
+    while [ -n "$rest" ]; do
+        [[ "$rest" =~ ^([0-9]+([.][0-9]+)?)([smhd])(.*)$ ]] || return 1
+        num="${BASH_REMATCH[1]}"
+        unit="${BASH_REMATCH[3]}"
+        rest="${BASH_REMATCH[4]}"
+        case "$unit" in
+            s) mult=1 ;;
+            m) mult=60 ;;
+            h) mult=3600 ;;
+            d) mult=86400 ;;
+        esac
+        total="$(awk -v a="$total" -v b="$num" -v m="$mult" 'BEGIN { printf "%.0f", a + b * m }')"
+    done
+    printf '%s' "$total"
+}
+
+validate_interval() {
+    local seconds
+    seconds="$(interval_seconds "$1")" || die "invalid --interval: $1 (use 90, 5m, 1h30m or 00:05:00)"
+    [ "$seconds" -ge 10 ] || die "interval must be at least 10 seconds (got $1)"
+}
+
+validate_mode() {
+    case "$1" in
+        ""|auto|control|socks) ;;
+        *) die "invalid --mode: $1 (choose auto, control or socks)" ;;
+    esac
 }
 
 while [ "$#" -gt 0 ]; do
@@ -75,6 +133,19 @@ while [ "$#" -gt 0 ]; do
             ;;
         --user=*)
             TARGET_USER="${1#*=}"
+            shift
+            ;;
+        --mode)
+            [ "$#" -ge 2 ] || die "--mode needs a value"
+            MODE="$2"
+            shift 2
+            ;;
+        --mode=*)
+            MODE="${1#*=}"
+            shift
+            ;;
+        --skip-packages)
+            SKIP_PACKAGES=1
             shift
             ;;
         --no-service)
@@ -162,12 +233,15 @@ else
 fi
 
 [ -d "$TARGET_HOME" ] || die "home directory for $TARGET_USER was not found: $TARGET_HOME"
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
 
 if [ -z "$INTERVAL" ] && [ -t 0 ]; then
     printf 'Rotation interval [5m]: '
     read -r INTERVAL
 fi
 INTERVAL="${INTERVAL:-5m}"
+validate_interval "$INTERVAL"
+validate_mode "$MODE"
 
 as_target() {
     if [ "$CURRENT_USER" = "$TARGET_USER" ]; then
@@ -177,8 +251,12 @@ as_target() {
     if [ "$EUID_VALUE" -eq 0 ]; then
         if [ "$TARGET_USER" = "root" ]; then
             "$@"
-        else
+        elif command -v sudo >/dev/null 2>&1; then
             command sudo -u "$TARGET_USER" -H "$@"
+        elif command -v runuser >/dev/null 2>&1; then
+            command runuser -u "$TARGET_USER" -- "$@"
+        else
+            su -s /bin/sh -c "$(printf '%q ' "$@")" "$TARGET_USER"
         fi
     else
         command sudo -u "$TARGET_USER" -H "$@"
@@ -186,9 +264,18 @@ as_target() {
 }
 
 install_packages() {
+    if [ "$SKIP_PACKAGES" -eq 1 ]; then
+        log "Skipping package installation (--skip-packages)"
+        return
+    fi
     if [ "$IS_TERMUX" -eq 1 ]; then
         run pkg update -y || warn "pkg update failed; continuing with installed packages"
-        run pkg install -y python tor termux-services || warn "could not install termux-services; Tor will be started manually"
+        run pkg install -y python tor || warn "could not install python/tor; check the output above"
+        if run pkg install -y termux-services; then
+            :
+        else
+            warn "could not install termux-services; Tor will be started manually"
+        fi
         return
     fi
     if command -v apt-get >/dev/null 2>&1; then
@@ -203,7 +290,11 @@ install_packages() {
     elif command -v apk >/dev/null 2>&1; then
         run "${SUDO[@]}" apk add --no-cache tor python3 ca-certificates
     elif command -v brew >/dev/null 2>&1; then
-        run brew install tor python3
+        if [ "$EUID_VALUE" -eq 0 ]; then
+            warn "Homebrew must not run as root; install tor and python3 as $TARGET_USER, then rerun with --skip-packages"
+        else
+            run brew install tor python3
+        fi
     else
         warn "no supported package manager found; install tor and python3 manually"
     fi
@@ -215,7 +306,9 @@ log "install dir: $INSTALL_DIR"
 log "binary dir:  $BIN_DIR"
 log "torrc:       $TORRC"
 log "interval:    $INTERVAL"
+log "mode:        ${MODE:-auto}"
 log "service:     $([ "$INSTALL_SERVICE" -eq 1 ] && echo yes || echo no)"
+log "packages:    $([ "$SKIP_PACKAGES" -eq 1 ] && echo skipped || echo install)"
 
 if [ "$DRY_RUN" -eq 1 ]; then
     log "dry-run: no packages, files, torrc or services will be changed"
@@ -225,7 +318,7 @@ fi
 log "Installing Tor and Python..."
 install_packages
 
-PYTHON_BIN="$(command -v python3 || true)"
+PYTHON_BIN="$(command -v python3 || command -v python || true)"
 [ -n "$PYTHON_BIN" ] || die "python3 was not found after package installation"
 "$PYTHON_BIN" - <<'PY' || die "Python 3.10 or newer is required"
 import sys
@@ -237,48 +330,66 @@ if [ -z "$TOR_BIN" ] && [ "$OS_NAME" = "Darwin" ] && [ -n "${BREW_PREFIX:-}" ]; 
     TOR_BIN="$BREW_PREFIX/bin/tor"
     [ -x "$TOR_BIN" ] || TOR_BIN=""
 fi
-[ -n "$TOR_BIN" ] || die "tor was not found after package installation"
-
-if [ ! -f "$TORRC" ]; then
-    if [ "$IS_TERMUX" -eq 1 ]; then
-        mkdir -p "$(dirname "$TORRC")"
-        touch "$TORRC"
+if [ -z "$TOR_BIN" ]; then
+    if [ "$MODE" = "socks" ]; then
+        warn "tor was not found; assuming an external Tor/Orbot SOCKS proxy on 127.0.0.1:$SOCKS_PORT"
     else
-        die "torrc not found at $TORRC (is the Tor package installed correctly?)"
+        die "tor was not found after package installation (use --mode socks for Orbot, or --skip-packages if Tor is installed elsewhere)"
     fi
 fi
 
-log "Configuring Tor control port and cookie authentication..."
-if [ "$IS_TERMUX" -eq 1 ]; then
-    CONFIG_OUTPUT="$(python3 "$SCRIPT_DIR/scripts/configure_tor.py" "$TORRC" --control-port 9051)"
+if [ -n "$TOR_BIN" ]; then
+    if [ ! -f "$TORRC" ]; then
+        if [ "$IS_TERMUX" -eq 1 ]; then
+            mkdir -p "$(dirname "$TORRC")"
+            touch "$TORRC"
+        elif [ "$OS_NAME" = "Darwin" ]; then
+            if [ "$EUID_VALUE" -eq 0 ]; then
+                mkdir -p "$(dirname "$TORRC")"
+                touch "$TORRC"
+            else
+                run "${SUDO[@]}" mkdir -p "$(dirname "$TORRC")"
+                run "${SUDO[@]}" touch "$TORRC"
+            fi
+        else
+            die "torrc not found at $TORRC (is the Tor package installed correctly?)"
+        fi
+    fi
+
+    log "Configuring Tor control port and cookie authentication..."
+    if [ "$IS_TERMUX" -eq 1 ]; then
+        CONFIG_OUTPUT="$("$PYTHON_BIN" "$SCRIPT_DIR/scripts/configure_tor.py" "$TORRC" --control-port 9051)"
+    else
+        CONFIG_OUTPUT="$("${SUDO[@]}" "$PYTHON_BIN" "$SCRIPT_DIR/scripts/configure_tor.py" "$TORRC" --control-port 9051)"
+    fi
+    printf '%s\n' "$CONFIG_OUTPUT"
+    CONTROL_PORT="$(printf '%s\n' "$CONFIG_OUTPUT" | sed -n 's/^CONTROL_PORT=//p' | tail -n 1)"
+    SOCKS_PORT="$(printf '%s\n' "$CONFIG_OUTPUT" | sed -n 's/^SOCKS_PORT=//p' | tail -n 1)"
+    CONTROL_PORT="${CONTROL_PORT:-9051}"
+    SOCKS_PORT="${SOCKS_PORT:-9050}"
+
+    if [ "$IS_TERMUX" -eq 0 ] && [ "$OS_NAME" = "Linux" ]; then
+        for group in debian-tor tor toranon _tor; do
+            if getent group "$group" >/dev/null 2>&1; then
+                TOR_GROUP="$group"
+                break
+            fi
+        done
+        if [ -z "$TOR_GROUP" ]; then
+            log "Creating the 'tor' group..."
+            run "${SUDO[@]}" groupadd tor || true
+            TOR_GROUP="tor"
+        fi
+        if [ "$TARGET_USER" != "root" ]; then
+            if ! id -nG "$TARGET_USER" | tr ' ' '\n' | grep -qx "$TOR_GROUP"; then
+                log "Adding $TARGET_USER to the '$TOR_GROUP' group..."
+                run "${SUDO[@]}" usermod -aG "$TOR_GROUP" "$TARGET_USER"
+                NEEDS_RELOGIN=1
+            fi
+        fi
+    fi
 else
-    CONFIG_OUTPUT="$("${SUDO[@]}" python3 "$SCRIPT_DIR/scripts/configure_tor.py" "$TORRC" --control-port 9051)"
-fi
-printf '%s\n' "$CONFIG_OUTPUT"
-CONTROL_PORT="$(printf '%s\n' "$CONFIG_OUTPUT" | sed -n 's/^CONTROL_PORT=//p' | tail -n 1)"
-SOCKS_PORT="$(printf '%s\n' "$CONFIG_OUTPUT" | sed -n 's/^SOCKS_PORT=//p' | tail -n 1)"
-CONTROL_PORT="${CONTROL_PORT:-9051}"
-SOCKS_PORT="${SOCKS_PORT:-9050}"
-
-if [ "$IS_TERMUX" -eq 0 ] && [ "$OS_NAME" = "Linux" ]; then
-    for group in debian-tor tor toranon _tor; do
-        if getent group "$group" >/dev/null 2>&1; then
-            TOR_GROUP="$group"
-            break
-        fi
-    done
-    if [ -z "$TOR_GROUP" ]; then
-        log "Creating the 'tor' group..."
-        run "${SUDO[@]}" groupadd tor || true
-        TOR_GROUP="tor"
-    fi
-    if [ "$TARGET_USER" != "root" ]; then
-        if ! id -nG "$TARGET_USER" | tr ' ' '\n' | grep -qx "$TOR_GROUP"; then
-            log "Adding $TARGET_USER to the '$TOR_GROUP' group..."
-            run "${SUDO[@]}" usermod -aG "$TOR_GROUP" "$TARGET_USER"
-            NEEDS_RELOGIN=1
-        fi
-    fi
+    log "Skipping torrc setup; using an external Tor SOCKS proxy"
 fi
 
 log "Installing IP Changer files..."
@@ -312,58 +423,75 @@ EOF
     chmod 755 "$BIN_DIR/ipchanger"
 fi
 
+if [ "$IS_TERMUX" -eq 0 ] && [ "$EUID_VALUE" -eq 0 ]; then
+    run "${SUDO[@]}" find "$INSTALL_DIR" -type d -name __pycache__ -prune -exec rm -rf {} +
+else
+    find "$INSTALL_DIR" -type d -name __pycache__ -prune -exec rm -rf {} +
+fi
+
 case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
-    *) warn "$BIN_DIR is not in your PATH; add it to use the 'ipchanger' command" ;;
+    *)
+        warn "$BIN_DIR is not in your PATH. Add it for this shell with:"
+        warn "  export PATH=\"$BIN_DIR:\$PATH\""
+        warn "and add the same line to your shell profile to keep it."
+        ;;
 esac
 
 log "Writing configuration for $TARGET_USER..."
 as_target "$BIN_DIR/ipchanger" config set interval "$INTERVAL"
 as_target "$BIN_DIR/ipchanger" config set control_port "$CONTROL_PORT"
 as_target "$BIN_DIR/ipchanger" config set socks_port "$SOCKS_PORT"
+if [ -n "$MODE" ]; then
+    as_target "$BIN_DIR/ipchanger" config set rotation_mode "$MODE"
+fi
 
-log "Starting/restarting Tor..."
-if [ "$IS_TERMUX" -eq 1 ]; then
-    if command -v sv >/dev/null 2>&1 && [ -d "$PREFIX/var/service" ]; then
-        if [ ! -f "$PREFIX/var/service/tor/run" ]; then
-            mkdir -p "$PREFIX/var/service/tor"
-            cat > "$PREFIX/var/service/tor/run" <<EOF
+if [ -n "$TOR_BIN" ]; then
+    log "Starting/restarting Tor..."
+    if [ "$IS_TERMUX" -eq 1 ]; then
+        if command -v sv >/dev/null 2>&1 && [ -d "$PREFIX/var/service" ]; then
+            if [ ! -f "$PREFIX/var/service/tor/run" ]; then
+                mkdir -p "$PREFIX/var/service/tor"
+                cat > "$PREFIX/var/service/tor/run" <<EOF
 #!/data/data/com.termux/files/usr/bin/sh
 exec tor -f "$TORRC" 2>&1
 EOF
-            chmod 755 "$PREFIX/var/service/tor/run"
+                chmod 755 "$PREFIX/var/service/tor/run"
+            fi
+            run sv up tor || warn "could not start the Tor service; run: tor -f $TORRC"
+        else
+            if ! pgrep -x tor >/dev/null 2>&1; then
+                mkdir -p "$TARGET_HOME/.local/state/ipchanger"
+                nohup tor -f "$TORRC" >"$TARGET_HOME/.local/state/ipchanger/tor.log" 2>&1 &
+                ok "Started Tor in the background (log: $TARGET_HOME/.local/state/ipchanger/tor.log)"
+                warn "For automatic start after reboot, install termux-services and create a tor service, or use termux-boot."
+            fi
         fi
-        run sv up tor || warn "could not start the Tor service; run: tor -f $TORRC"
     else
-        if ! pgrep -x tor >/dev/null 2>&1; then
-            mkdir -p "$TARGET_HOME/.local/state/ipchanger"
-            nohup tor -f "$TORRC" >"$TARGET_HOME/.local/state/ipchanger/tor.log" 2>&1 &
-            ok "Started Tor in the background (log: $TARGET_HOME/.local/state/ipchanger/tor.log)"
-            warn "For automatic start after reboot, install termux-services and create a tor service, or use termux-boot."
+        if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+            if systemctl cat tor.service >/dev/null 2>&1; then
+                run "${SUDO[@]}" systemctl enable tor.service || true
+                run "${SUDO[@]}" systemctl restart tor.service || warn "could not restart tor.service"
+            elif systemctl cat 'tor@default.service' >/dev/null 2>&1; then
+                run "${SUDO[@]}" systemctl enable 'tor@default.service' || true
+                run "${SUDO[@]}" systemctl restart 'tor@default.service' || warn "could not restart tor@default.service"
+            else
+                warn "could not find a Tor systemd service; start Tor manually"
+            fi
+        elif [ "$OS_NAME" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
+            as_target brew services start tor || warn "could not start Tor; run: brew services start tor"
+        elif command -v rc-service >/dev/null 2>&1; then
+            run "${SUDO[@]}" rc-service tor start || warn "could not start the Tor service"
+        else
+            warn "no service manager found; start Tor manually with: tor -f $TORRC"
         fi
     fi
 else
-    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-        if systemctl cat tor.service >/dev/null 2>&1; then
-            run "${SUDO[@]}" systemctl enable tor.service || true
-            run "${SUDO[@]}" systemctl restart tor.service || warn "could not restart tor.service"
-        elif systemctl cat 'tor@default.service' >/dev/null 2>&1; then
-            run "${SUDO[@]}" systemctl enable 'tor@default.service' || true
-            run "${SUDO[@]}" systemctl restart 'tor@default.service' || warn "could not restart tor@default.service"
-        else
-            warn "could not find a Tor systemd service; start Tor manually"
-        fi
-    elif [ "$OS_NAME" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
-        as_target brew services start tor || warn "could not start Tor; run: brew services start tor"
-    elif command -v rc-service >/dev/null 2>&1; then
-        run "${SUDO[@]}" rc-service tor start || warn "could not start the Tor service"
-    else
-        warn "no service manager found; start Tor manually with: tor -f $TORRC"
-    fi
+    log "Using an external Tor SOCKS proxy; not starting a local Tor"
 fi
 
 wait_for_tor() {
-    python3 - "$CONTROL_PORT" <<'PY'
+    "$PYTHON_BIN" - "$1" <<'PY'
 import socket
 import sys
 import time
@@ -380,10 +508,15 @@ raise SystemExit(1)
 PY
 }
 
-if wait_for_tor; then
-    ok "Tor control port is reachable on 127.0.0.1:$CONTROL_PORT"
+WAIT_PORT="$CONTROL_PORT"
+if [ "$MODE" = "socks" ]; then
+    WAIT_PORT="$SOCKS_PORT"
+fi
+
+if wait_for_tor "$WAIT_PORT"; then
+    ok "Tor is reachable on 127.0.0.1:$WAIT_PORT"
 else
-    warn "Tor control port is not reachable yet; the daemon will keep retrying"
+    warn "Tor is not reachable yet on 127.0.0.1:$WAIT_PORT; the daemon will keep retrying"
 fi
 
 if [ "$INSTALL_SERVICE" -eq 1 ]; then
@@ -411,10 +544,12 @@ EOF
         if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
             log "Installing systemd service..."
             SERVICE_FILE="$(mktemp)"
+            SERVICE_GROUP="$TOR_GROUP"
+            [ -n "$SERVICE_GROUP" ] || SERVICE_GROUP="$TARGET_GROUP"
             sed \
                 -e "s|@USER@|$TARGET_USER|g" \
-                -e "s|@GROUP@|$TARGET_USER|g" \
-                -e "s|@TOR_GROUP@|$TOR_GROUP|g" \
+                -e "s|@GROUP@|$TARGET_GROUP|g" \
+                -e "s|@TOR_GROUP@|$SERVICE_GROUP|g" \
                 -e "s|@HOME@|$TARGET_HOME|g" \
                 -e "s|@INSTALL_DIR@|$INSTALL_DIR|g" \
                 -e "s|@BIN@|$BIN_DIR/ipchanger|g" \

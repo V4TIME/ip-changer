@@ -73,7 +73,21 @@ def _systemd_service() -> tuple[bool, str]:
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return True, f"could not query ipchanger.service: {exc}"
-    return True, result.stdout.strip() or "unknown"
+    state = result.stdout.strip() or "unknown"
+    if state in {"inactive", "unknown", "failed"}:
+        try:
+            installed = subprocess.run(
+                [systemctl, "cat", "ipchanger.service"],
+                capture_output=True,
+                text=True,
+                timeout=4,
+                check=False,
+            ).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            installed = False
+        if not installed:
+            return True, "not installed"
+    return True, state
 
 
 def run_checks(
@@ -125,16 +139,6 @@ def run_checks(
         checks.append(Check("FAIL", "State directory", f"cannot write to {state_dir()}: {exc}"))
 
     binary, version = _tor_binary()
-    if binary:
-        checks.append(Check("OK", "Tor binary", f"{binary}: {version or 'version unknown'}"))
-    else:
-        checks.append(
-            Check(
-                "FAIL",
-                "Tor binary",
-                "tor was not found in PATH (install the 'tor' package)",
-            )
-        )
 
     socks_allowed = config.rotation_mode in {"auto", "socks"}
     if config.rotation_mode == "control":
@@ -146,9 +150,11 @@ def run_checks(
     checks.append(Check("INFO", "Rotation mode", f"{config.rotation_mode} - {mode_detail}"))
 
     controller: TorController | None = None
+    control_ok = False
     try:
         controller = TorController.from_config(config)
         info = controller.connect()
+        control_ok = True
         tor_version = info.tor_version or controller.get_version() or "unknown"
         methods = ", ".join(sorted(info.methods)) or "unknown"
         checks.append(
@@ -186,7 +192,8 @@ def run_checks(
         if controller is not None:
             controller.close()
 
-    if check_socks_port(config.socks_host, config.socks_port):
+    socks_ok = check_socks_port(config.socks_host, config.socks_port)
+    if socks_ok:
         checks.append(
             Check("OK", "SOCKS port", f"{config.socks_host}:{config.socks_port} is accepting connections")
         )
@@ -200,11 +207,31 @@ def run_checks(
             )
         )
 
+    if binary:
+        checks.append(Check("OK", "Tor binary", f"{binary}: {version or 'version unknown'}"))
+    elif control_ok or socks_ok:
+        checks.append(
+            Check(
+                "WARN",
+                "Tor binary",
+                "tor was not found in PATH, but a working Tor endpoint was found; "
+                "the binary is only needed to start Tor locally",
+            )
+        )
+    else:
+        checks.append(
+            Check(
+                "FAIL",
+                "Tor binary",
+                "tor was not found in PATH (install the 'tor' package)",
+            )
+        )
+
     groups = _group_names()
     tor_groups = groups & {"tor", "debian-tor", "toranon", "_tor"}
     if tor_groups:
         checks.append(Check("OK", "Tor group", "member of " + ", ".join(sorted(tor_groups))))
-    elif controller is not None:
+    elif control_ok:
         checks.append(
             Check(
                 "WARN",
@@ -212,13 +239,19 @@ def run_checks(
                 "not a member of a Tor group; cookie authentication may fail in a new shell",
             )
         )
+    else:
+        checks.append(
+            Check("INFO", "Tor group", "not needed when the control port is not in use")
+        )
 
     has_systemd, service_state = _systemd_service()
-    if has_systemd:
+    if not has_systemd:
+        checks.append(Check("INFO", "systemd service", "not used on this platform"))
+    elif service_state == "not installed":
+        checks.append(Check("INFO", "systemd service", "ipchanger.service is not installed"))
+    else:
         status = "OK" if service_state == "active" else "WARN"
         checks.append(Check(status, "systemd service", f"ipchanger.service: {service_state}"))
-    else:
-        checks.append(Check("INFO", "systemd service", "not used on this platform"))
 
     pid = running_pid()
     checks.append(

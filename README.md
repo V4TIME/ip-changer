@@ -74,8 +74,10 @@ platform supports it, and runs diagnostics for you.
 6. Prints the panel/status/log commands when it finishes.
 
 Nothing is hidden: `--dry-run` shows the plan, `--no-service` skips the service,
-and `--interval` avoids the prompt. Uninstall with `sudo ./uninstall.sh`; add
-`--purge` to remove config, state and logs.
+`--interval` avoids the prompt, `--mode {auto,control,socks}` picks the rotation
+strategy, and `--skip-packages` uses Tor/Python that are already installed.
+Uninstall with `sudo ./uninstall.sh`; add `--purge` to remove config, state and
+logs.
 
 </details>
 
@@ -245,7 +247,7 @@ run here.
 ## Control panel
 
 ```text
-IP Changer                                                       v1.3.1
+IP Changer                                                       v1.3.2
 ──────────────────────────────────────────────────────────────────────
  █ CONNECTED   Tor exit confirmed                          up 01:24:37
  Exit IP        185.220.101.42       Interval       2m · jitter 0%

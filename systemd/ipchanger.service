@@ -19,7 +19,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
 ProtectHome=read-only
-ReadWritePaths=@HOME@/.config/ipchanger @HOME@/.local/state/ipchanger
+ReadWritePaths=-@HOME@/.config/ipchanger -@HOME@/.local/state/ipchanger
 
 [Install]
 WantedBy=multi-user.target

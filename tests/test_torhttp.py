@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipchanger.config import Config
 from ipchanger.torhttp import (
     IPCheckError,
+    ProxyError,
     TorVerificationError,
     get_exit_ip,
     http_get,
@@ -61,7 +62,9 @@ def _recv_exact(sock: socket.socket, size: int) -> bytes:
 
 
 class FakeSocksProxy:
-    def __init__(self) -> None:
+    def __init__(self, require_auth: bool = False) -> None:
+        self.require_auth = require_auth
+        self.offered_methods: bytes | None = None
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sock.bind(("127.0.0.1", 0))
@@ -85,9 +88,22 @@ class FakeSocksProxy:
             client.settimeout(5)
             version, count = _recv_exact(client, 2)
             methods = _recv_exact(client, count)
-            if version != 5 or 0 not in methods:
+            self.offered_methods = methods
+            if version != 5:
                 return
-            client.sendall(b"\x05\x00")
+            if self.require_auth:
+                if 2 not in methods:
+                    return
+                client.sendall(b"\x05\x02")
+                _auth_version, user_len = _recv_exact(client, 2)
+                _recv_exact(client, user_len)
+                password_len = _recv_exact(client, 1)[0]
+                _recv_exact(client, password_len)
+                client.sendall(b"\x01\x00")
+            else:
+                if 0 not in methods:
+                    return
+                client.sendall(b"\x05\x00")
             version, command, _reserved, address_type = _recv_exact(client, 4)
             if version != 5 or command != 1:
                 return
@@ -178,12 +194,40 @@ class TorHttpTests(unittest.TestCase):
 
     def test_parse_payload_formats(self) -> None:
         self.assertEqual(parse_exit_payload('{"IsTor": true, "IP": "203.0.113.9"}'), ("203.0.113.9", True))
+        self.assertEqual(parse_exit_payload('{"IsTor": "false", "IP": "203.0.113.9"}'), ("203.0.113.9", False))
         self.assertEqual(parse_exit_payload("198.51.100.7\n"), ("198.51.100.7", None))
         self.assertEqual(parse_exit_payload("1.2.3.4, 5.6.7.8"), ("1.2.3.4", None))
         with self.assertRaises(IPCheckError):
             parse_exit_payload("no address here")
         with self.assertRaises(IPCheckError):
             parse_exit_payload("999.999.999.999")
+
+    def test_socks_uses_username_password_when_given(self) -> None:
+        proxy = FakeSocksProxy(require_auth=True)
+        self.addCleanup(proxy.close)
+        response = http_get(
+            f"http://127.0.0.1:{self.http_port}/json",
+            "127.0.0.1",
+            proxy.port,
+            timeout=5,
+            username="user",
+            password="secret",
+        )
+        self.assertEqual(response.status, 200)
+        self.assertEqual(proxy.offered_methods, b"\x02")
+
+    def test_socks_does_not_silently_drop_credentials(self) -> None:
+        # The default proxy only speaks no-auth. Offering credentials must not
+        # fall back to an unauthenticated (and therefore unisolated) circuit.
+        with self.assertRaises(ProxyError):
+            http_get(
+                f"http://127.0.0.1:{self.http_port}/json",
+                "127.0.0.1",
+                self.proxy.port,
+                timeout=5,
+                username="user",
+                password="secret",
+            )
 
     def test_get_exit_ip(self) -> None:
         config = Config(

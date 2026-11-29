@@ -34,7 +34,7 @@ tar -xzf "$TMP_DIR/source.tar.gz" -C "$TMP_DIR" || die "could not extract the ar
 
 SRC_DIR=""
 for candidate in "$TMP_DIR"/ip-changer-*; do
-    if [ -d "$candidate" ] && [ -x "$candidate/install.sh" ]; then
+    if [ -d "$candidate" ] && [ -f "$candidate/install.sh" ]; then
         SRC_DIR="$candidate"
         break
     fi
@@ -42,5 +42,6 @@ done
 [ -n "$SRC_DIR" ] || die "archive did not contain install.sh"
 
 log "Running the installer..."
+# Invoke through bash so a tarball that lost the executable bit still works.
 # install.sh handles sudo internally, so this also works when piped without sudo.
-"$SRC_DIR/install.sh" "$@"
+bash "$SRC_DIR/install.sh" "$@"

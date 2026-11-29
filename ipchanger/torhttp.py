@@ -98,9 +98,15 @@ def socks5_connect(
         raise ProxyError(f"cannot connect to SOCKS proxy {proxy_host}:{proxy_port}: {exc}") from exc
     sock.settimeout(timeout)
     try:
-        methods = [0x00]
+        # Offer only the method we actually need. Offering no-auth alongside
+        # username/password lets some proxies pick no-auth and silently drop
+        # the credentials, which would defeat Tor's circuit isolation.
         if username is not None:
-            methods.append(0x02)
+            if password is None:
+                raise ProxyError("SOCKS username was given without a password")
+            methods = [0x02]
+        else:
+            methods = [0x00]
         sock.sendall(b"\x05" + bytes([len(methods)]) + bytes(methods))
         version, method = _recv_exact(sock, 2)
         if version != 5:
@@ -118,7 +124,10 @@ def socks5_connect(
             _auth_version, status = _recv_exact(sock, 2)
             if status != 0:
                 raise ProxyError("SOCKS username/password authentication failed")
-        elif method != 0x00:
+        elif method == 0x00:
+            if username is not None:
+                raise ProxyError("SOCKS proxy ignored the supplied credentials")
+        else:
             raise ProxyError(f"unsupported SOCKS authentication method: {method}")
 
         request = b"\x05\x01\x00" + _encode_socks_address(target_host) + struct.pack("!H", int(target_port))
@@ -351,7 +360,11 @@ def parse_exit_payload(text: str) -> tuple[str, bool | None]:
         if isinstance(payload, dict):
             for key in ("IsTor", "is_tor", "isTor"):
                 if key in payload:
-                    is_tor = bool(payload[key])
+                    raw = payload[key]
+                    if isinstance(raw, str):
+                        is_tor = raw.strip().lower() in {"1", "true", "yes", "on"}
+                    else:
+                        is_tor = bool(raw)
                     break
             for key in ("IP", "ip", "origin", "query", "address", "ip_addr"):
                 if key in payload and isinstance(payload[key], str):

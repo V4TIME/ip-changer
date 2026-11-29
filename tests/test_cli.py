@@ -39,6 +39,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         payload = json.loads(out)
         self.assertEqual(payload["interval"], 300)
+        self.assertEqual(payload["rotation_mode"], "auto")
         self.assertFalse(payload["running"])
 
     def test_config_list_and_get(self) -> None:
