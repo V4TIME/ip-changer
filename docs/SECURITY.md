@@ -32,6 +32,19 @@ This is a local privacy convenience utility, not an anonymity guarantee.
   panel redact the password when displaying configuration, but the file itself
   is not encrypted.
 
+## Input and output limits
+
+- Config and state are UTF-8 JSON. A non-UTF-8 or malformed config is rejected
+  with an error; a corrupt state file falls back to defaults. Wrong-typed
+  fields are ignored rather than crashing a later rotation.
+- Exit-IP responses are capped at 1 MiB, including chunked bodies and
+  gzip/deflate decompression. Chunk-size and trailer lines are capped at 8 KiB.
+  Negative `Content-Length` values are rejected.
+- Only directories the app creates are tightened to `0700`. A custom
+  `--config` under a shared parent such as `/tmp` leaves that parent alone; the
+  file itself is still written `0600`.
+- New logs are created `0600` from the first write, not chmodded afterwards.
+
 ## Installer safety
 
 - torrc is backed up before modification and validated with

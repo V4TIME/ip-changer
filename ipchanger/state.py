@@ -67,7 +67,36 @@ class State:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "State":
         known = {item.name for item in fields(cls)}
-        return cls(**{k: v for k, v in raw.items() if k in known})
+        clean = {k: v for k, v in raw.items() if k in known and _state_value_ok(k, v)}
+        return cls(**clean)
+
+
+_STATE_TEXT = {"last_ip", "previous_ip", "last_error", "last_source"}
+_STATE_TIMESTAMPS = {
+    "last_attempt",
+    "last_newnym",
+    "last_success",
+    "started_at",
+    "next_rotation",
+}
+
+
+def _state_value_ok(name: str, value: Any) -> bool:
+    """Reject wrong-typed fields from a hand-edited or corrupted state file."""
+
+    if name in _STATE_TEXT:
+        return value is None or isinstance(value, str)
+    if name == "last_is_tor":
+        return value is None or isinstance(value, bool)
+    if name == "pid":
+        return value is None or (isinstance(value, int) and not isinstance(value, bool))
+    if name in {"total_rotations", "total_failures"}:
+        return isinstance(value, int) and not isinstance(value, bool)
+    if name in _STATE_TIMESTAMPS:
+        return value is None or (
+            isinstance(value, (int, float)) and not isinstance(value, bool)
+        )
+    return True
 
 
 class StateStore:
@@ -77,7 +106,7 @@ class StateStore:
     def load(self) -> State:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeError, json.JSONDecodeError):
             return State()
         if not isinstance(raw, dict):
             return State()
@@ -190,7 +219,8 @@ class LogWriter:
         ensure_private_dir(self.path.parent)
         self._rotate()
         line = json.dumps(record, ensure_ascii=False) + "\n"
-        with open(self.path, "a", encoding="utf-8") as handle:
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as handle:
             handle.write(line)
         try:
             self.path.chmod(0o600)
@@ -311,7 +341,9 @@ def running_pid(path: Path | None = None) -> int | None:
     pid = read_pid(target)
     if pid and pid_alive(pid) and is_our_process(pid):
         return pid
-    if pid:
+    if pid or target.exists():
+        # Drop stale and unreadable pid files so `status`/`start` do not keep
+        # tripping over them.
         remove_pid(target)
     return None
 

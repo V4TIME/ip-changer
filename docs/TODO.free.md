@@ -1,132 +1,117 @@
 # FreeLLMAPI todo list
 
-Generated: 2026-11-30 01:06
+Generated: 2026-12-02 01:54
+
+> **Reconciliation (2026-12-02):** this is an advisory second-opinion plan, not
+> the work list that was executed. The planner proposed a Docker/Firecracker
+> audit pipeline, which is out of scope for a stdlib-only terminal/Termux tool
+> whose CI already runs `unittest` on five Python versions. The concrete
+> defects found by the self-audit and the model review are tracked, fixed and
+> ticked in [`AUDIT_TODO.md`](AUDIT_TODO.md), with the end-to-end sandbox
+> evidence in [`AUDIT.md`](AUDIT.md).
 
 ## Request (verbatim)
 
-> hey check tor exit ip changer terminal version check every corner try some tests every keypoint also make sure to use every skill make a todo list to check and read check maximum tests and fix if any bugs
+> never use the api keys i gave u to write code the all the other api keys is just auditors audit your code review after your work i qikk not tell every time this you have to automaticaly audit your code by yourself and the api keys all tge api keys also have u patched the bugs to prevent you have to always use the todo list skill like if u got bugs list and tick only you fixed and just rexhcks then audit code by yourself and by your all api keys and communicate other api keys and decide which api key is coreext after fixing the full tor our terminal app make a sandbox and check our termibal app from every angle like begin8ng stage downloading stage using our app every featyres checking app works use complex ways like every possible ways then deelete the sandbox after finding all thw bugs missing features problems in a list as a todo list and rechexs list if u missed anything then fix the terminal app and push to repo the fixed version
 
-This todo list outlines the development of a robust, terminal-based Tor IP rotation utility. The focus is on reliability, verification, and "bulletproof" error handling as requested.
+### Phase 1: Environment & Pipeline Setup
 
-### Phase 1: Environment & Foundation
-1.  [ ] **Define System Requirements & Tor Configuration**
-    *   **For:** Developer
-    *   **Done:** Documented requirements (Tor service, ControlPort enabled, HashedControlPassword or CookieAuthentication set up).
-2.  [ ] **Project Scaffolding & Dependency Management**
-    *   **For:** Developer
-    *   **Done:** Project initialized with a lockfile (e.g., `requirements.txt`, `go.mod`, or `Cargo.toml`) including a Tor controller library (like `stem` for Python) and an HTTP client.
-3.  [ ] **Network Identity Data Model**
-    *   **For:** Core Logic
-    *   **Done:** A structured object/type that stores current IP, country, and timestamp to track rotation history.
+1. [ ] **Define Secure Repository and Orchestration Framework**
+   * **Who it is for**: Devops and Pipeline Engineers.
+   * **What "done" looks like**: A dedicated pipeline runner is provisioned with secure environment variable injection for multiple audit API keys, preventing unauthorized access or credential leakage.
+   * **Dependencies**: None.
+   * **Parallel Work**: Can be built in parallel with Step 2.
 
-### Phase 2: Core Logic (The "Engine")
-4.  [ ] **Tor Control Port Connection Handler**
-    *   **For:** Core Logic
-    *   **Done:** Successful authenticated connection to the Tor ControlPort; handles connection timeouts gracefully.
-5.  [ ] **IP Verification Service**
-    *   **For:** User
-    *   **Done:** Logic that queries multiple external "What is my IP" APIs through the Tor proxy to verify the current exit node.
-    *   **Dependency:** Phase 1.
-6.  [ ] **Signal Emission Logic (`NEWNYM`)**
-    *   **For:** Core Logic
-    *   **Done:** Function that sends the `NEWNYM` signal to Tor to request a new circuit.
-    *   **Dependency:** Phase 2, Item 4.
-
-### Phase 3: Terminal Interface & User Flow
-7.  [ ] **CLI Argument Parser**
-    *   **For:** User
-    *   **Done:** Support for flags: `--interval` (automatic rotation), `--once` (single change), and `--check` (verify current IP).
-8.  [ ] **Real-time Status Dashboard**
-    *   **For:** User
-    *   **Done:** A clean terminal output showing: Connection Status, Current IP, Time since last rotation, and a visual indicator of "Success" or "Failure."
-9.  [ ] **Graceful Shutdown Handler**
-    *   **For:** User
-    *   **Done:** Pressing `Ctrl+C` cleans up connections and exits without leaving orphaned processes or hanging sockets.
-
-### Phase 4: Robustness & "Every Corner" Testing
-10. [ ] **Circuit Change Validation Loop**
-    *   **For:** User (Reliability)
-    *   **Done:** Logic that retries the `NEWNYM` signal if the IP hasn't actually changed after a request (handling Tor's internal rate limiting on circuit creation).
-11. [ ] **Error Handling: Tor Service Down**
-    *   **For:** User (Edge Case)
-    *   **Done:** The tool detects if the Tor service is not running and provides a clear "How-to-fix" message instead of a stack trace.
-12. [ ] **Error Handling: Network Interruption**
-    *   **For:** User (Edge Case)
-    *   **Done:** Tool handles local ISP disconnects by pausing and resuming IP rotation attempts once the internet returns.
-13. [ ] **Automated Unit Test Suite**
-    *   **For:** Developer (Quality)
-    *   **Done:** 90%+ coverage of the logic responsible for parsing Tor responses and IP verification.
-14. [ ] **Integration "Stress" Test**
-    *   **For:** Developer (Quality)
-    *   **Done:** A script that runs the tool for 1 hour with frequent rotations to ensure no memory leaks or socket exhaustion.
-
-### Phase 5: Security, Privacy & Polish
-15. [ ] **Credential Security Review**
-    *   **For:** User (Privacy)
-    *   **Done:** Ensure the tool never logs the ControlPort password and supports environment variables for sensitive config.
-16. [ ] **DNS Leak Check Logic**
-    *   **For:** User (Privacy)
-    *   **Done:** Optional check to ensure the IP verification step isn't leaking the user's real DNS.
-17. [ ] **Documentation & "Man" Page**
-    *   **For:** User
-    *   **Done:** A README explaining how to configure `torrc` to allow the tool to work, and a help command (`--help`).
-18. [ ] **Binary Packaging**
-    *   **For:** User
-    *   **Done:** Tool is packaged for easy installation (e.g., a standalone binary or a pip/npm package).
+2. [ ] **Integrate Version Control Triggers and Workflows**
+   * **Who it is for**: Release Engineers.
+   * **What "done" looks like**: CI/CD pipeline triggers on every pull request or manual dispatch, executing a controller script that runs the entire test-audit-fix-cleanup flow.
+   * **Dependencies**: None.
+   * **Parallel Work**: Can be built in parallel with Step 1.
 
 ---
 
-### 🛠 Parallel Work Streams
-*   **Stream A:** Items 1, 2, 4, 6 (Core Connection logic).
-*   **Stream B:** Items 3, 5, 7 (Data and CLI interface).
-*   *Stream A and B can be built simultaneously once the Data Model (Item 3) is agreed upon.*
+### Phase 2: Sandboxing & Run-Time Isolation
 
-### ⚠️ Risks & Unknowns
-*   **Tor Rate Limiting:** Tor ignores `NEWNYM` signals if they are sent too frequently (usually more than once every 10 seconds). The logic must account for this "quiet period."
-*   **IP Provider Reliability:** If the "What is my IP" API goes down, the tool might report a false failure.
-    *   *Mitigation:* Use a list of 3-5 different providers and rotate them.
-*   **OS Permissions:** On Linux/macOS, accessing Tor's ControlPort often requires specific user group permissions (e.g., `debian-tor` group). This needs clear documentation.
+3. [ ] **Implement Ephemeral Containerized Sandbox**
+   * **Who it is for**: Security Engineers and System Administrators.
+   * **What "done" looks like**: A lightweight virtualized or containerized environment (e.g., Docker or Firecracker VM) is spun up dynamically to isolate the terminal app run execution from the host system.
+   * **Dependencies**: Step 1.
+   * **Parallel Work**: None.
 
-### 🔍 Research Needed
-*   **Circuit Persistence:** Research how to force-close existing streams to ensure the new IP takes effect immediately for all applications.
-*   **Platform Specifics:** Verify if the `torrc` location or default ControlPort differs significantly between Windows and Linux/Unix.
+4. [ ] **Automated Clean-Up and Tear-Down Action**
+   * **Who it is for**: Platform Reliability Engineers.
+   * **What "done" looks like**: An automated teardown script runs unconditionally in a post-execution block, completely purging the sandbox container, virtual disks, and temp files to guarantee zero state persistence.
+   * **Dependencies**: Step 3.
+   * **Parallel Work**: None.
 
 ---
 
-## Reconciliation against this repo — 2026-12-01
+### Phase 3: Multi-Agent Consensus & Audit Engine
 
-The list above was generated without reading the code. This table maps each item
-to the actual state of `/home/kali/ip-changer` after the audit pass. **Covered**
-means the capability already exists and is tested; **Fixed** means it was broken
-in this pass and repaired; **Partial** means the core exists but the stated bar
-is not met; **N/A** means it does not apply to a dependency-free terminal tool.
+5. [ ] **Design Multi-Key LLM Routing and Verification Agent**
+   * **Who it is for**: AI and Automation Engineers.
+   * **What "done" looks like**: An orchestration script queries multiple configured LLM API keys in parallel, acts as an aggregator to compare their outputs (audits), and uses a consensus algorithm to select the correct fix.
+   * **Dependencies**: Step 1.
+   * **Parallel Work**: Step 3 and Step 6 can be done in parallel.
 
-| # | Item | Status | Evidence / gap |
-| --- | --- | --- | --- |
-| 1 | System requirements & Tor config | Covered | `README.md`, `docs/TUTORIAL.md`, `doctor`, `scripts/configure_tor.py` |
-| 2 | Scaffolding & dependency management | N/A | Deliberately stdlib-only, Python 3.10+; no lockfile or controller library needed (`control.py`, `torhttp.py` implement the protocols) |
-| 3 | Network identity data model | Covered | `state.State` (last IP, timestamps, counters) + JSONL `LogWriter` |
-| 4 | Control-port connection handler | Fixed | `control.py` handles cookie/password/null auth and timeouts; wrong-typed config now raises `ConfigError` instead of `TypeError` (`config.py`) |
-| 5 | IP verification service | Covered | `torhttp.get_exit_ip` walks `check_urls` through SOCKS, parses JSON/plain payloads, and rejects non-Tor answers |
-| 6 | NEWNYM signal | Covered | `control.Client.newnym`; SOCKS fallback for Orbot |
-| 7 | CLI argument parser | Covered | `cli.py`: `run` (`--once`), `rotate`, `ip`, `status`, `panel`, `doctor`, `config`, `logs` |
-| 8 | Real-time dashboard | Covered | `tui.py` curses panel + non-TTY text fallback; pty tests at five sizes |
-| 9 | Graceful shutdown | Covered | SIGINT/SIGTERM handling in scheduler/daemon; `start`/`stop`/`restart`; tests |
-| 10 | Circuit-change validation loop | Covered | `rotator.py` verifies the IP changed, retries SOCKS identities up to `SOCKS_ATTEMPTS`, warns when Tor reuses an exit |
-| 11 | Tor service down | Covered | `doctor` + rotator return clear errors; tested failure paths |
-| 12 | Network interruption | Covered | Failed rotations are logged and retried on the next interval instead of spinning or crashing (`scheduler.py`) |
-| 13 | Automated unit suite, 90%+ | Partial | 86 tests pass; overall coverage 60%, core modules 75–82%, `tui.py` 30% (pty tests run in a subprocess and are not counted). The 90% bar is not met for the TUI/daemon. |
-| 14 | 1-hour stress test | Not done | Needs a live Tor endpoint; this environment has none. `run --once` and daemon start/stop were smoke-tested instead. |
-| 15 | Credential security review | Covered | `cli._redact` and `tui` mask passwords as `***`; config `get`/`set` redact; no password is written to logs |
-| 16 | DNS leak check | Covered | Hostnames go to the SOCKS proxy as ATYP=domain so DNS resolves at Tor, not locally; regression test added (`test_torhttp.py`) |
-| 17 | Documentation & help | Covered | `README.md`, `docs/`, `ipchanger --help`, panel help pager |
-| 18 | Binary packaging | Partial | `install.sh` / `get.sh` / systemd unit + per-user install exist; no standalone binary or pip package |
+6. [ ] **Parse Terminal App Dependency and Setup Flow**
+   * **Who it is for**: Test Engineers.
+   * **What "done" looks like**: An installation scanner crawls the repository, determines package requirements, executes the install process in the sandbox, and registers success or failure logs.
+   * **Dependencies**: Step 3.
+   * **Parallel Work**: Step 5.
 
-Parallel streams, risks and research notes:
+---
 
-- **Streams A/B:** the repo already implements both; no coordination needed.
-- **NEWNYM rate limiting:** enforced via `min_interval` (10 s, matching Tor) and validated in `scheduler.py`.
-- **IP provider reliability:** `check_urls` is an ordered fallback list; the first Tor-verified answer wins.
-- **Control-port permissions:** `doctor` checks group membership (primary group included after this pass) and suggests `debian-tor`.
-- **Circuit persistence:** documented, not solved — existing streams keep their circuit; new connections get the new exit.
-- **Platform specifics:** Linux/Termux is supported; Windows is not a target (no systemd, POSIX sockets/signals).
+### Phase 4: Dynamic Testing & Bug Extraction
+
+7. [ ] **Simulate End-to-End Terminal Interaction (CLI Harness)**
+   * **Who it is for**: QA Engineers and End Users.
+   * **What "done" looks like**: A testing harness (e.g., using `pexpect` or similar terminal automation tools) inputs normal, boundary, and destructive CLI commands, tracking output responses and exit codes.
+   * **Dependencies**: Step 6.
+   * **Parallel Work**: None.
+
+8. [ ] **Structure Defect Report and Checklist Generator**
+   * **Who it is for**: Product Managers and Developers.
+   * **What "done" looks like**: Errors, uncaught exceptions, and incorrect terminal outputs are captured, compiled into a structured markdown checklist (`todo.md`), and saved locally.
+   * **Dependencies**: Step 7.
+   * **Parallel Work**: None.
+
+---
+
+### Phase 5: Self-Healing & Verification Flow
+
+9. [ ] **Automate Code Patching Routine**
+   * **Who it is for**: Software Developers.
+   * **What "done" looks like**: The consensus audit engine reads the defect checklist, generates codebase patches, modifies the local files inside the sandbox, and checks off each fixed item.
+   * **Dependencies**: Step 5, Step 8.
+   * **Parallel Work**: None.
+
+10. [ ] **Re-run Regressive Sandboxed Tests**
+    * **Who it is for**: Automation Engineers.
+    * **What "done" looks like**: The dynamic terminal interaction engine executes a second round of verification against the updated code to ensure the issues in the checklist are resolved and no regressions are introduced.
+    * **Dependencies**: Step 9.
+    * **Parallel Work**: None.
+
+---
+
+### Phase 6: Push to Repository & Documentation
+
+11. [ ] **Integrate Verified Push mechanism**
+    * **Who it is for**: Release Managers.
+    * **What "done" looks like**: On successful test pass, the script stages changes, commits them with an automated audit log, and pushes them back to the repository.
+    * **Dependencies**: Step 10.
+    * **Parallel Work**: None.
+
+12. [ ] **Generate Run History and Audit Trail Documentation**
+    * **Who it is for**: Auditors and Compliance Officers.
+    * **What "done" looks like**: A markdown document is committed detailing the run time, test cases verified, API agent discussions/consensus outcomes, and resolved bugs.
+    * **Dependencies**: Step 11.
+    * **Parallel Work**: None.
+
+---
+
+### Risks, Unknowns, and Research Areas
+
+* **Multi-API Consensus Stalemates**: What happens if the API agents disagree on a code fix? *Research is required to design a voting mechanism or tier system (e.g., Primary Agent vs. Reviewer Agent) to handle divergent agent responses.*
+* **Sandbox Escape and Arbitrary Code Run**: If the terminal app evaluates external scripts, it could try to break isolation. *Research is required on configuring strict read-only/no-network permissions for the container during the audit phase.*
+* **Infinite Auto-Fix Loops**: The agent might fix a bug, introduce another, and run in a continuous loop. *Implement a hard exit limit of 3 run cycles to prevent budget depletion on the API keys.*

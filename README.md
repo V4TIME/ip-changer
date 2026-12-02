@@ -320,6 +320,10 @@ ipchanger config set log_enabled false     # same as: ipchanger logs --off
 ipchanger config set require_tor true      # fail if IsTor cannot be confirmed
 ipchanger config set rotation_mode socks   # auto (default), control or socks
 ipchanger config set check_urls '["https://check.torproject.org/api/ip"]'
+# Set the password before switching the auth method; validation rejects
+# auth_method=password while the password is still empty.
+ipchanger config set password 'your-control-password'
+ipchanger config set auth_method password
 ipchanger config reset
 ipchanger restart                          # apply changes to a running daemon
 ```

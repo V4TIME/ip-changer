@@ -1,18 +1,22 @@
 from __future__ import annotations
 
+import gzip
 import json
 import select
 import socket
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
+import ipchanger.torhttp as torhttp
 from ipchanger.config import Config
 from ipchanger.torhttp import (
     IPCheckError,
     ProxyError,
     TorVerificationError,
     _encode_socks_address,
+    _read_response,
     get_exit_ip,
     http_get,
     parse_exit_payload,
@@ -253,6 +257,71 @@ class TorHttpTests(unittest.TestCase):
         ).validate()
         with self.assertRaises(TorVerificationError):
             get_exit_ip(config)
+
+
+class BoundedBodyTests(unittest.TestCase):
+    def _respond(self, raw: bytes) -> object:
+        client, server = socket.socketpair()
+        try:
+            server.sendall(raw)
+            server.shutdown(socket.SHUT_WR)
+            return _read_response(client, "http://example.invalid/")
+        finally:
+            client.close()
+            server.close()
+
+    def test_oversized_content_length_is_rejected(self) -> None:
+        with self.assertRaises(IPCheckError):
+            self._respond(b"HTTP/1.1 200 OK\r\nContent-Length: 999999999\r\n\r\n")
+
+    def test_negative_content_length_is_rejected(self) -> None:
+        with self.assertRaises(IPCheckError):
+            self._respond(b"HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\nx")
+
+    def test_oversized_chunk_is_rejected(self) -> None:
+        with self.assertRaises(IPCheckError):
+            self._respond(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                b"200000\r\n"
+            )
+
+    def test_oversized_chunk_header_is_rejected(self) -> None:
+        with self.assertRaises(IPCheckError):
+            self._respond(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                + b"A" * 20000
+            )
+
+    def test_oversized_chunk_trailers_are_rejected(self) -> None:
+        with self.assertRaises(IPCheckError):
+            self._respond(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                b"0\r\n"
+                + b"X-Trailer: " + b"A" * 20000
+            )
+
+    def test_oversized_body_without_length_is_rejected(self) -> None:
+        with patch.object(torhttp, "MAX_BODY_BYTES", 1024):
+            with self.assertRaises(IPCheckError):
+                self._respond(b"HTTP/1.1 200 OK\r\n\r\n" + b"A" * 2048)
+
+    def test_gzip_bomb_is_rejected(self) -> None:
+        with patch.object(torhttp, "MAX_BODY_BYTES", 1024):
+            payload = gzip.compress(b"A" * 4096)
+            with self.assertRaises(IPCheckError):
+                self._respond(
+                    b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n"
+                    b"Content-Length: "
+                    + str(len(payload)).encode()
+                    + b"\r\n\r\n"
+                    + payload
+                )
+
+    def test_normal_body_is_still_read(self) -> None:
+        response = self._respond(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+        )
+        self.assertEqual(response.body, b"ok")  # type: ignore[attr-defined]
 
 
 if __name__ == "__main__":

@@ -20,15 +20,20 @@ user impact, not code style.
 | 11 | **Low** | Uninstall chose per-user paths even when a system install existed, and `get.sh` required the tarball's executable bit. | Uninstall now detects system vs per-user installs and uses sudo when needed; `get.sh` runs `install.sh` through `bash`. |
 | 12 | **Low** | `"IsTor": "false"` (a string) was treated as truthy. | String booleans are parsed explicitly; added a regression test. |
 | 13 | **Medium** | A SIGTERM/SIGINT arriving during a rotation retry kept the daemon busy until every SOCKS attempt finished (~14s with the default retries, up to `change_timeout`). `ipchanger stop` then fell back to SIGKILL after 10s instead of shutting down cleanly. | The daemon shares its stop event with the rotator; retry and verification waits now wake on shutdown and return a cancelled result. Two regression tests cover the pre-start and in-flight cases. |
+| 14 | **High** | A corrupt (non-UTF-8) config file raised `UnicodeDecodeError`, and a corrupt state file did the same; wrong-typed state fields and boolean config strings were accepted silently. | Config errors become `ConfigError`; non-UTF-8 state falls back to defaults; wrong-typed state fields are dropped; all four booleans are type-checked. New regression tests in `test_config.py` and `test_state.py`. |
+| 15 | **High** | HTTP check responses were read without a body limit, and gzip/deflate bodies were decompressed without a cap; a hostile or broken endpoint could exhaust memory. Chunk-size and trailer lines were unbounded too. | 1 MiB cap for content-length, chunked and no-length bodies; bounded decompression; 8 KiB cap on chunk framing; negative `Content-Length` rejected. `BoundedBodyTests` covers each path. |
+| 16 | **Medium** | `ensure_private_dir` chmodded an existing parent to `0700`, so a custom `--config /tmp/x.json` changed `/tmp` for every user on the machine. Logs were also created with the default umask before being chmodded. | Only directories the app creates are tightened; an existing shared parent is left alone. Logs are opened `0600` at creation. Sandbox checks both cases. |
+| 17 | **Low** | A corrupt or dead PID file was ignored but never removed, and a failed `get.sh` download exited with curl's status (`7`) instead of a clear error. | `running_pid` removes unreadable/stale PID files; `get.sh` prints `download failed: <url>` and exits `1`. Found by the sandbox. |
 
 ## Verification performed
 
 | Check | Result |
 | --- | --- |
-| `python -m unittest discover -s tests` | 88 passed (32 subtests) |
-| `python -m pytest -q --cov=ipchanger` | 88 passed, 60% overall; TUI logic exercised by unit + pty tests |
-| `python -m compileall ipchanger scripts tests` | clean |
-| Panel under a pty at 100×30, 80×24, 60×18, 44×16, 30×10 | automated in `tests/test_tui.py`: exit 0, no traceback |
+| `python -m unittest discover -s tests` | 108 passed |
+| `python -m pytest -q` | 108 passed, 36 subtests passed |
+| `python -m compileall ipchanger scripts` | clean |
+| `bash -n install.sh uninstall.sh get.sh` | clean |
+| Panel under a pty at 100×30, 80×24, 44×16, 30×10, 20×8 | automated in `tests/test_tui.py`: exit 0, no traceback |
 | Non-TTY `ipchanger panel` | plain-text dashboard, exit 0 |
 | `tests` workflow on GitHub Actions | 3.10 / 3.11 / 3.12 / 3.13 / 3.14 |
 | `install.sh --dry-run` with `--interval`, `--mode`, `--skip-packages` | correct plan, exit 0 |
@@ -74,6 +79,40 @@ retry loop (row 13). After the fix, SIGTERM is observed within the stop timeout
 and the daemon removes its pid/state cleanly. The sandbox, harness, logs and
 downloaded material were deleted after the run; no files were installed into the
 real home.
+
+### Third sandbox pass — 2026-12-02
+
+A fresh disposable install was built from the current tree, downloaded through
+`get.sh` over a local HTTP tarball, and exercised with fake SOCKS5, Tor control
+and IP-check servers. **165/165 checks passed:**
+
+| Area | Checks |
+| --- | --- |
+| Download (`get.sh`), install, reinstall, bootstrap failures | 11 |
+| CLI basics, config get/set/reset/validation, durations, status | 48 |
+| Daemon lifecycle, SIGTERM, stale pid, logs, no-Tor failures | 31 |
+| Fake Tor success paths (SOCKS, control, auto, auth, fallback, require_tor, oversized bodies, gzip bomb) | 19 |
+| Interactive panel under a pty (five sizes, prompts, pagers, toggles, start/stop, resize, locales, 8-colour) | 24 |
+| `configure_tor.py`, static quality, installed tree | 14 |
+| Corrupt state/config/pid/log, secrets, permissions, shared parent | 13 |
+| Uninstaller dry-run, plain, purge | 5 |
+
+The sandbox found two defects: `get.sh` leaked curl's exit status (item 11 in
+`docs/AUDIT_TODO.md`) and corrupt PID files were never removed (item 12). A
+follow-up self-audit added the unbounded chunk-framing limit (item 13). All
+three are fixed and covered by tests. The sandbox, harness, logs, tarball and
+fake servers were deleted after the run; no files were installed into the real
+home.
+
+### Model-assisted review — 2026-12-02
+
+FreeLLMAPI was used for review only; no model wrote or edited code. The named
+models (`claude-*`, `gpt-*`, `gemini-*`, `glm-*`, `qwen*`, `deepseek-*`,
+`kimi-*`, `grok-*`) returned `429`/`402` (`out_of_credits`, cooldown ~24h), so
+only the `auto` and `fusion` routers answered. Their 54 findings were checked
+against the source; the confirmed ones are rows 14–16 and the rejected claims
+(truncated-chunk artifacts, nonexistent symbols, already-handled paths) are
+listed in `docs/AUDIT_TODO.md`.
 
 ### Not verified here
 

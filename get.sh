@@ -20,9 +20,13 @@ trap cleanup EXIT
 
 log "Downloading IP Changer ($REPO@$REF)..."
 if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 3 --connect-timeout 15 "$ARCHIVE_URL" -o "$TMP_DIR/source.tar.gz"
+    if ! curl -fsSL --retry 3 --connect-timeout 15 "$ARCHIVE_URL" -o "$TMP_DIR/source.tar.gz"; then
+        die "download failed: $ARCHIVE_URL"
+    fi
 elif command -v wget >/dev/null 2>&1; then
-    wget -q --tries=3 --timeout=15 -O "$TMP_DIR/source.tar.gz" "$ARCHIVE_URL"
+    if ! wget -q --tries=3 --timeout=15 -O "$TMP_DIR/source.tar.gz" "$ARCHIVE_URL"; then
+        die "download failed: $ARCHIVE_URL"
+    fi
 else
     die "curl or wget is required. Install one (Termux: pkg install curl) and retry."
 fi

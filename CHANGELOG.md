@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Malformed input now fails safely:
+  - non-UTF-8 or wrong-typed config/state files are rejected or reset instead
+    of crashing the CLI;
+  - all boolean config values are type-checked;
+  - HTTP check responses are capped at 1 MiB, including chunked bodies,
+    decompression and chunk framing;
+  - negative `Content-Length` values are rejected.
+- Permissions are tightened only where the app owns the path: a custom
+  `--config` under a shared parent such as `/tmp` no longer chmods that parent,
+  and new logs are created `0600` from the first byte.
+- Stale or corrupt PID files are removed by `status`/`start`, and `get.sh`
+  reports a failed download with a clear message and exit code `1`.
 - Wrong-typed configuration values now fail with a clear `ConfigError` instead
   of crashing, and `start`/`restart` persist `--interval`/`--jitter` overrides.
 - Scheduler sessions reset their uptime on start, and `doctor` counts the

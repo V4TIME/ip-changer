@@ -83,6 +83,13 @@ def lock_path() -> Path:
 
 
 def ensure_private_dir(path: Path) -> Path:
+    # Only tighten directories this app creates. A custom --config or
+    # IPCHANGER_CONFIG_DIR may point at a shared parent such as /tmp, and
+    # chmodding that would break the rest of the system.
+    if path.exists():
+        if not path.is_dir():
+            raise NotADirectoryError(path)
+        return path
     path.mkdir(parents=True, exist_ok=True)
     try:
         path.chmod(0o700)
@@ -199,8 +206,9 @@ class Config:
         for url in self.check_urls:
             if not isinstance(url, str) or not re.match(r"^https?://", url):
                 raise ConfigError(f"invalid check URL: {url!r}")
-        if not isinstance(self.log_enabled, bool):
-            raise ConfigError("log_enabled must be true or false")
+        for name in ("verify", "wait_for_change", "require_tor", "log_enabled"):
+            if not isinstance(getattr(self, name), bool):
+                raise ConfigError(f"{name} must be true or false")
         if self.log_max_bytes < 0:
             raise ConfigError("log_max_bytes must be >= 0")
         if self.log_backups < 0:
@@ -234,6 +242,8 @@ def load_config(path: Path | None = None) -> Config:
         raw = json.loads(target.read_text(encoding="utf-8"))
     except OSError as exc:
         raise ConfigError(f"cannot read {target}: {exc}") from exc
+    except UnicodeError as exc:
+        raise ConfigError(f"{target} is not valid UTF-8: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise ConfigError(f"{target} is not valid JSON: {exc}") from exc
     if not isinstance(raw, dict):

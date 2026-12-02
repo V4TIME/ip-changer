@@ -110,6 +110,19 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 load_config(path)
 
+    def test_non_utf8_config_is_a_config_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_bytes(b"\xff\xfe{}")
+            with self.assertRaises(ConfigError):
+                load_config(path)
+
+    def test_boolean_fields_reject_strings(self) -> None:
+        for key in ("verify", "wait_for_change", "require_tor", "log_enabled"):
+            with self.subTest(key=key):
+                with self.assertRaises(ConfigError):
+                    Config.from_dict({key: "false"})
+
     def test_paths_honor_environment(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             env = {

@@ -203,6 +203,10 @@ ipchanger config set require_tor true
 ipchanger config set change_timeout 60
 ipchanger config set rotation_mode socks    # control, socks or auto
 ipchanger config set check_urls '["https://check.torproject.org/api/ip"]'
+# Set the password first, then switch auth_method; an empty password is
+# rejected while auth_method=password.
+ipchanger config set password 'your-control-password'
+ipchanger config set auth_method password
 ipchanger config list
 ipchanger config reset
 ipchanger restart

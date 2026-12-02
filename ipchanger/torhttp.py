@@ -6,7 +6,6 @@ that Tor exposes. HTTPS uses :mod:`ssl`.
 
 from __future__ import annotations
 
-import gzip
 import ipaddress
 import json
 import re
@@ -21,6 +20,8 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from .config import Config, VERSION
 
 USER_AGENT = f"ip-changer/{VERSION}"
+MAX_BODY_BYTES = 1024 * 1024
+MAX_CHUNK_LINE = 8192
 
 
 class ProxyError(RuntimeError):
@@ -179,6 +180,8 @@ def _read_chunked(sock: socket.socket, initial: bytes) -> bytes:
     body = bytearray()
     while True:
         while b"\r\n" not in data:
+            if len(data) > MAX_CHUNK_LINE:
+                raise IPCheckError("HTTP chunk header is too large")
             chunk = sock.recv(4096)
             if not chunk:
                 raise IPCheckError("connection closed inside chunked HTTP body")
@@ -192,11 +195,15 @@ def _read_chunked(sock: socket.socket, initial: bytes) -> bytes:
         if size == 0:
             # Consume trailers up to the final blank line.
             while b"\r\n\r\n" not in data and not data.startswith(b"\r\n"):
+                if len(data) > MAX_CHUNK_LINE:
+                    raise IPCheckError("HTTP chunk trailers are too large")
                 chunk = sock.recv(4096)
                 if not chunk:
                     return bytes(body)
                 data.extend(chunk)
             return bytes(body)
+        if size > MAX_BODY_BYTES - len(body):
+            raise IPCheckError("HTTP response body is too large")
         while len(data) < size + 2:
             chunk = sock.recv(4096)
             if not chunk:
@@ -233,6 +240,8 @@ def _read_response(sock: socket.socket, url: str) -> HttpResponse:
             length = int(headers["content-length"])
         except ValueError as exc:
             raise IPCheckError("invalid HTTP Content-Length") from exc
+        if length < 0 or length > MAX_BODY_BYTES:
+            raise IPCheckError("HTTP Content-Length is invalid or too large")
         body = bytearray(rest)
         while len(body) < length:
             chunk = sock.recv(length - len(body))
@@ -242,6 +251,8 @@ def _read_response(sock: socket.socket, url: str) -> HttpResponse:
         body = bytes(body[:length])
     else:
         body = bytearray(rest)
+        if len(body) > MAX_BODY_BYTES:
+            raise IPCheckError("HTTP response body is too large")
         while True:
             try:
                 chunk = sock.recv(4096)
@@ -250,17 +261,29 @@ def _read_response(sock: socket.socket, url: str) -> HttpResponse:
             if not chunk:
                 break
             body.extend(chunk)
+            if len(body) > MAX_BODY_BYTES:
+                raise IPCheckError("HTTP response body is too large")
         body = bytes(body)
 
     encoding = headers.get("content-encoding", "").lower()
-    try:
-        if encoding == "gzip":
-            body = gzip.decompress(body)
-        elif encoding == "deflate":
-            body = zlib.decompress(body)
-    except (OSError, zlib.error):
-        pass
+    body = _bounded_decompress(body, encoding)
     return HttpResponse(status=status, reason=reason, headers=headers, body=body, url=url)
+
+
+def _bounded_decompress(body: bytes, encoding: str) -> bytes:
+    """Decompress without letting a small payload expand without bound."""
+
+    if encoding not in {"gzip", "deflate"}:
+        return body
+    window = 16 + zlib.MAX_WBITS if encoding == "gzip" else zlib.MAX_WBITS
+    try:
+        decompressor = zlib.decompressobj(window)
+        result = decompressor.decompress(body, MAX_BODY_BYTES + 1)
+    except (OSError, zlib.error):
+        return body
+    if len(result) > MAX_BODY_BYTES or decompressor.unconsumed_tail:
+        raise IPCheckError("HTTP response body is too large after decompression")
+    return result
 
 
 def http_get(
