@@ -77,7 +77,9 @@ def _fit(text: str, width: int, glyphs: dict[str, str] | None = None) -> str:
     if width == 1:
         return text[:1]
     ellipsis = (glyphs or _glyphs()).get("ellipsis", "...")
-    return text[: max(0, width - len(ellipsis))] + ellipsis
+    if width <= len(ellipsis):
+        return text[:width]
+    return text[: width - len(ellipsis)] + ellipsis
 
 
 def _clock(timestamp: float | None) -> str:
@@ -771,7 +773,10 @@ def _draw(stdscr: Any, dash: _Dashboard, visual: Visual) -> None:
 
 
 def _panel_main(stdscr: Any, config: Config, config_file: Path | None) -> None:
-    curses.curs_set(0)
+    try:
+        curses.curs_set(0)
+    except curses.error:
+        pass
     stdscr.keypad(True)
     stdscr.timeout(200)
     visual = _build_visual()

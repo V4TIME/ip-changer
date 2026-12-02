@@ -114,7 +114,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     state_store = StateStore()
     state = state_store.load()
     state.pid = os.getpid()
-    state.started_at = state.started_at or time.time()
+    state.started_at = time.time()
+    state.next_rotation = None
     state_store.save(state)
     log_writer = LogWriter(config)
     log_writer.append("daemon_start", pid=os.getpid(), interval=config.interval, jitter=config.jitter)
@@ -130,6 +131,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         on_result=lambda result: None,
         log=log,
     )
+    rotator.should_stop = scheduler.stop_event.is_set
 
     def handle_signal(signum: int, frame: Any) -> None:  # noqa: ARG001
         scheduler.stop()
@@ -163,6 +165,10 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(f"IP Changer is already running with pid {existing}.")
         return 0
     config_file = Path(args.config).expanduser() if args.config else None
+    if args.interval is not None or args.jitter is not None:
+        # The daemon runs for a long time; persist overrides so `status` and
+        # the panel show the interval the daemon is actually using.
+        save_config(config, config_file)
     pid = daemon.start(
         config,
         interval=config.interval,
@@ -185,6 +191,8 @@ def cmd_stop(args: argparse.Namespace) -> int:  # noqa: ARG001
 def cmd_restart(args: argparse.Namespace) -> int:
     config = _apply_overrides(_load(args), args.interval, args.jitter)
     config_file = Path(args.config).expanduser() if args.config else None
+    if args.interval is not None or args.jitter is not None:
+        save_config(config, config_file)
     daemon.stop()
     pid = daemon.start(
         config,

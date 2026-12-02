@@ -173,6 +173,34 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("[FAIL]", out)
 
+    def test_start_persists_interval_override(self) -> None:
+        with patch("ipchanger.cli.daemon.start", return_value=4242) as start:
+            code, out, err = self.run_cli("start", "--interval", "5m")
+        self.assertEqual(code, 0, err)
+        self.assertIn("started with pid 4242", out)
+        payload = json.loads(self.run_cli("status", "--json")[1])
+        self.assertEqual(payload["interval"], 300)
+        start.assert_called_once()
+
+    def test_restart_persists_jitter_override(self) -> None:
+        with (
+            patch("ipchanger.cli.daemon.stop"),
+            patch("ipchanger.cli.daemon.start", return_value=4242),
+        ):
+            code, out, err = self.run_cli("restart", "--jitter", "10")
+        self.assertEqual(code, 0, err)
+        self.assertIn("restarted with pid 4242", out)
+        payload = json.loads(self.run_cli("status", "--json")[1])
+        self.assertEqual(payload["jitter"], 10)
+
+    def test_bad_config_type_is_a_clean_error(self) -> None:
+        config_path = Path(self.temp.name) / "config" / "config.json"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text('{"control_host": 123}', encoding="utf-8")
+        code, _, err = self.run_cli("status")
+        self.assertEqual(code, 1)
+        self.assertIn("must be a string", err)
+
     def test_version_exits(self) -> None:
         with self.assertRaises(SystemExit) as raised:
             self.run_cli("--version")

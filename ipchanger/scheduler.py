@@ -64,8 +64,10 @@ class Scheduler:
             raise ConfigError("jitter must be between 0 and 100 percent")
 
         state = self.state_store.load()
-        if state.started_at is None:
-            state.started_at = self.wall_clock()
+        # A new scheduler run is a new session; do not carry uptime across
+        # daemon restarts.
+        state.started_at = self.wall_clock()
+        state.next_rotation = None
         self.state_store.save(state)
         self.log(f"scheduler started: interval={interval}s jitter={jitter}% once={once}")
 

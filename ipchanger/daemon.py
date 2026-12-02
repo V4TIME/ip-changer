@@ -89,7 +89,8 @@ def start(
         if pid and pid_alive(pid):
             state = StateStore().load()
             state.pid = pid
-            state.started_at = state.started_at or time.time()
+            state.started_at = time.time()
+            state.next_rotation = None
             StateStore().save(state)
             return pid
         if process.poll() is not None:

@@ -54,6 +54,7 @@ class RotatorTests(unittest.TestCase):
         controller: Any | None = None,
         state: State | None = None,
         identities: list[str] | None = None,
+        should_stop: Any | None = None,
         **config_kwargs: Any,
     ) -> tuple[Rotator, StateStore, Path, list[float]]:
         tmp = tempfile.TemporaryDirectory()
@@ -89,6 +90,7 @@ class RotatorTests(unittest.TestCase):
             sleep=lambda seconds: sleeps.append(seconds),
             clock=clock,
             use_lock=False,
+            should_stop=should_stop,
         )
         return rotator, store, root, sleeps
 
@@ -136,7 +138,9 @@ class RotatorTests(unittest.TestCase):
         now = time.time()
         rotator, _, _, sleeps = self.make_rotator(
             ["2.2.2.2"],
-            state=State(last_ip="1.1.1.1", last_newnym=now - 5),
+            # A just-issued NEWNYM leaves the full 10 s quiet period, so this
+            # cannot go non-positive if the machine stalls for a few seconds.
+            state=State(last_ip="1.1.1.1", last_newnym=now),
         )
         rotator.rotate()
         self.assertEqual(len(sleeps), 1)
@@ -242,6 +246,53 @@ class RotatorTests(unittest.TestCase):
         self.assertEqual(result.mode, "control")
         self.assertEqual(controller.signals, 1)
 
+    def test_rotation_is_cancelled_before_it_starts_when_stopping(self) -> None:
+        rotator, store, _, sleeps = self.make_rotator(
+            ["2.2.2.2"], rotation_mode="socks", should_stop=lambda: True
+        )
+        result = rotator.rotate()
+        self.assertFalse(result.ok)
+        self.assertIn("cancelled", result.error or "")
+        self.assertEqual(sleeps, [])
+        self.assertEqual(store.load().last_ip, "1.1.1.1")
+        self.assertEqual(store.load().total_failures, 0)
+
+    def test_socks_polling_aborts_when_the_daemon_stops(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = StateStore(root / "state.json")
+            store.save(State(last_ip="1.1.1.1"))
+            calls: list[int] = []
+            flag = {"stop": False}
+
+            def ip_getter(config: Config, **_kwargs: Any) -> ExitIP:
+                calls.append(1)
+                flag["stop"] = True
+                raise OSError("proxy offline")
+
+            config = Config(
+                interval=10,
+                change_timeout=30,
+                poll_interval=2.0,
+                rotation_mode="socks",
+            ).validate()
+            rotator = Rotator(
+                config,
+                state_store=store,
+                log_writer=LogWriter(config, root / "ipchanger.log"),
+                ip_getter=ip_getter,
+                sleep=lambda seconds: None,
+                clock=time.time,
+                use_lock=False,
+                should_stop=lambda: flag["stop"],
+            )
+            started = time.monotonic()
+            result = rotator.rotate()
+            self.assertFalse(result.ok)
+            self.assertIn("cancelled", result.error or "")
+            self.assertEqual(len(calls), 1)
+            self.assertLess(time.monotonic() - started, 2.0)
+
 
 class FakeRotator:
     def __init__(self, ok: bool = True) -> None:
@@ -309,6 +360,23 @@ class SchedulerTests(unittest.TestCase):
             code = scheduler.run(interval=10, once=True)
             self.assertEqual(code, 1)
             self.assertTrue(any("rotation failed" in message for message in messages))
+
+    def test_each_run_starts_a_new_session(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = StateStore(Path(tmp) / "state.json")
+            store.save(State(started_at=1.0, next_rotation=2.0))
+            scheduler = Scheduler(
+                Config().validate(),
+                FakeRotator(),  # type: ignore[arg-type]
+                state_store=store,
+                sleep=lambda _seconds: None,
+                wall_clock=lambda: 999.0,
+            )
+            code = scheduler.run(interval=10, once=True)
+            self.assertEqual(code, 0)
+            state = store.load()
+            self.assertEqual(state.started_at, 999.0)
+            self.assertIsNone(state.next_rotation)
 
     def test_interval_below_minimum_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

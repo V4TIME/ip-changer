@@ -93,6 +93,16 @@ class ConfigTests(unittest.TestCase):
         config = Config.from_dict({"interval": 60, "not_a_real_key": 1})
         self.assertEqual(config.interval, 60)
 
+    def test_wrong_string_types_are_rejected(self) -> None:
+        for key in ("control_host", "socks_host", "cookie_path", "password", "user_agent"):
+            with self.subTest(key=key):
+                with self.assertRaises(ConfigError):
+                    Config.from_dict({key: 123})
+        for key in ("auth_method", "rotation_mode"):
+            with self.subTest(key=key):
+                with self.assertRaises(ConfigError):
+                    Config.from_dict({key: ["not", "a", "string"]})
+
     def test_corrupt_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.json"

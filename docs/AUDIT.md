@@ -19,16 +19,18 @@ user impact, not code style.
 | 10 | **Low** | Installer and helper scripts hardcoded `python3`; some Termux and minimal systems only provide `python`. | Use the detected interpreter (`python3`, then `python`) for the wrapper, `configure_tor.py` and the port wait. |
 | 11 | **Low** | Uninstall chose per-user paths even when a system install existed, and `get.sh` required the tarball's executable bit. | Uninstall now detects system vs per-user installs and uses sudo when needed; `get.sh` runs `install.sh` through `bash`. |
 | 12 | **Low** | `"IsTor": "false"` (a string) was treated as truthy. | String booleans are parsed explicitly; added a regression test. |
+| 13 | **Medium** | A SIGTERM/SIGINT arriving during a rotation retry kept the daemon busy until every SOCKS attempt finished (~14s with the default retries, up to `change_timeout`). `ipchanger stop` then fell back to SIGKILL after 10s instead of shutting down cleanly. | The daemon shares its stop event with the rotator; retry and verification waits now wake on shutdown and return a cancelled result. Two regression tests cover the pre-start and in-flight cases. |
 
 ## Verification performed
 
 | Check | Result |
 | --- | --- |
-| `python -m unittest discover -s tests` | 71 passed |
+| `python -m unittest discover -s tests` | 88 passed (32 subtests) |
+| `python -m pytest -q --cov=ipchanger` | 88 passed, 60% overall; TUI logic exercised by unit + pty tests |
 | `python -m compileall ipchanger scripts tests` | clean |
-| Panel under a pty at 100×30, 80×24, 60×18, 44×16, 30×10 | exit 0, no traceback |
+| Panel under a pty at 100×30, 80×24, 60×18, 44×16, 30×10 | automated in `tests/test_tui.py`: exit 0, no traceback |
 | Non-TTY `ipchanger panel` | plain-text dashboard, exit 0 |
-| `tests` workflow on GitHub Actions | 3.10 / 3.11 / 3.13 all green |
+| `tests` workflow on GitHub Actions | 3.10 / 3.11 / 3.12 / 3.13 / 3.14 |
 | `install.sh --dry-run` with `--interval`, `--mode`, `--skip-packages` | correct plan, exit 0 |
 | `install.sh --dry-run` with interval `5` or mode `vpn` | exits 1 before changing anything |
 | `get.sh --dry-run` from a local tarball | downloads, extracts, runs the installer |
@@ -40,6 +42,39 @@ user impact, not code style.
 | `doctor` with SOCKS mode and a closed control port | control port `WARN` with the Orbot explanation; SOCKS and exit IP `OK` |
 | `doctor` with no `tor` binary but a working endpoint | binary `WARN`, exit 0 |
 
+### Regression pass — 2026-12-01
+
+Re-ran the full suite and the CLI/panel smoke tests after fixing six issues found
+in this pass: config values with the wrong type now raise `ConfigError` instead of
+crashing; session uptime resets when the daemon or scheduler starts; the primary
+group counts as `debian-tor`; `_fit()` never returns more than the requested
+width; `curs_set(0)` failures are ignored; and `start`/`restart` persist
+`--interval`/`--jitter` overrides. No live Tor daemon was available in this
+environment, so the live rotation rows above were not repeated; mocked
+control/SOCKS tests and the expected-failure paths were exercised.
+
+### Second sandbox pass — 2026-12-01
+
+A disposable Termux-style install (`PREFIX`/`HOME` in an isolated temporary
+directory) was driven by a 161-check harness with a live-ticking checklist.
+Every check passed:
+
+| Area | Checks |
+| --- | --- |
+| CLI basics, status, config, duration parsing | 45 |
+| Daemon lifecycle, logs, expected no-Tor failures | 31 |
+| Fake SOCKS5/control server success paths (SOCKS, control, auto, auth, fallback, require_tor) | 17 |
+| Interactive panel under a pty (sizes, prompts, pagers, toggles, resize, locales, connected state) | 27 |
+| Installer, uninstaller, `get.sh`, `configure_tor.py` | 23 |
+| Static quality (bash/compile/imports/pyproject/systemd/wrapper/repo unit suite) | 8 |
+| Corrupt state/config/pid/log and permission/secret edges | 10 |
+
+The pass found one additional bug: shutdown was not honoured inside the rotation
+retry loop (row 13). After the fix, SIGTERM is observed within the stop timeout
+and the daemon removes its pid/state cleanly. The sandbox, harness, logs and
+downloaded material were deleted after the run; no files were installed into the
+real home.
+
 ### Not verified here
 
 - **Orbot itself was not available here.** SOCKS rotation was proven against a
@@ -50,25 +85,32 @@ user impact, not code style.
 
 ## Design system
 
-Palette (all text pairs ≥ 5.5:1, WCAG AA for body text):
+`ipchanger/theme.py` is the source of truth; the table below mirrors it.
 
-| Role | Hex | Contrast on background |
-| --- | --- | --- |
-| Background | `#0D0F12` | — |
-| Panel | `#15181D` | — |
-| Border | `#2B3038` | — |
-| Text | `#E7E7E1` | 15.46:1 |
-| Muted | `#8A9099` | 5.97:1 |
-| Accent | `#C9A96A` | 8.56:1 |
-| Danger | `#C8796F` | 5.87:1 |
+| Role | Hex | xterm-256 | Contrast on `#000000` |
+| --- | --- | --- | --- |
+| Text | `#d0d0d0` | 252 | 13.6:1 |
+| Muted | `#8a8a8a` | 245 | 6.1:1 |
+| Rule | `#585858` | 240 | 3.0:1 |
+| Accent | `#83a598` | 109 | 7.8:1 |
+| OK | `#87a987` | 108 | 8.1:1 |
+| Warn | `#d7a263` | 179 | 9.2:1 |
+| Error | `#c46a6a` | 174 | 5.6:1 |
+
+The panel paints no background of its own: it calls `curses.use_default_colors()`
+and draws on the terminal's background (falling back to black when that fails).
+Contrast is therefore a property of the user's terminal; the ratios above are
+against black. On 8-colour terminals the roles map to white/cyan/green/yellow/
+red. Rule and muted are deliberately low-emphasis; body text clears WCAG AA
+(4.5:1) on a dark background.
 
 Rules applied:
 
 - One accent, used only for the primary action.
 - State is carried by word + shape, never by colour alone.
 - Square corners, 1 px hairlines, no shadows, gradients or glow.
-- Terminal panel: filled status bar, 14-column label grid, two columns above
-  88 cells, one below, bottom-anchored live log, 200 ms input poll with a
+- Terminal panel: filled status bar, 14-column label grid, two columns at
+  ≥ 88 cells, one below, bottom-anchored live log, 200 ms input poll with a
   1 Hz redraw gate.
 
 Rejected as slop: purple/indigo gradients, neon on black, glass effects,
@@ -85,3 +127,6 @@ three-card feature grids, dim-only secondary text, ASCII box art.
    rotation works; it cannot reconfigure other apps.
 3. **No exit selection.** Tor chooses the exit; there is no country picker, by
    design of the network.
+4. **The palette assumes a dark terminal.** The panel uses the terminal's default
+   background, and the muted colours lose contrast on a light theme. There is no
+   light-mode palette yet.

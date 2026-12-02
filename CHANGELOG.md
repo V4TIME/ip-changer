@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Wrong-typed configuration values now fail with a clear `ConfigError` instead
+  of crashing, and `start`/`restart` persist `--interval`/`--jitter` overrides.
+- Scheduler sessions reset their uptime on start, and `doctor` counts the
+  primary group when checking access to the Tor cookie.
+- The panel never renders past the requested width, tolerates terminals that
+  cannot hide the cursor, and its pty tests no longer race curses startup.
+- `SIGTERM`/`SIGINT` now interrupts a rotation retry loop, so `ipchanger stop`
+  shuts down cleanly within its timeout instead of falling back to `SIGKILL`.
+
 ## 1.3.2 - 2026-11-29
 
 - Setup is easier and fails earlier:

@@ -2,7 +2,7 @@
 
 This module is deliberately free of ``curses`` imports: the values here are
 plain data so they can be unit-tested, reused by a future GUI/web front-end,
-and documented in ``docs/DESIGN.md`` without starting a terminal.
+and documented in ``docs/AUDIT.md`` without starting a terminal.
 
 Design rules encoded here
 -------------------------

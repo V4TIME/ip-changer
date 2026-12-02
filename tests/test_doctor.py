@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from types import SimpleNamespace
+
 from ipchanger import doctor
 from ipchanger.config import Config
 
@@ -94,6 +96,16 @@ class DoctorTests(unittest.TestCase):
     def test_tor_group_warns_when_control_authenticated(self) -> None:
         checks = self._checks(controller=_Controller, binary=("/usr/bin/tor", "Tor 0.4.9.16"), socks_ok=True)
         self.assertEqual(self._find(checks, "Tor group").status, "WARN")
+
+    def test_primary_group_counts_as_tor_group(self) -> None:
+        group = SimpleNamespace(gr_name="debian-tor")
+        with (
+            patch.object(doctor.os, "getgroups", return_value=[]),
+            patch.object(doctor.os, "getgid", return_value=4242),
+            patch.object(doctor.os, "getegid", return_value=4242),
+            patch.object(doctor.grp, "getgrgid", return_value=group),
+        ):
+            self.assertEqual(doctor._group_names(), {"debian-tor"})
 
     def test_uninstalled_systemd_unit_is_info(self) -> None:
         checks = self._checks(

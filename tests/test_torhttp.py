@@ -12,6 +12,7 @@ from ipchanger.torhttp import (
     IPCheckError,
     ProxyError,
     TorVerificationError,
+    _encode_socks_address,
     get_exit_ip,
     http_get,
     parse_exit_payload,
@@ -191,6 +192,13 @@ class TorHttpTests(unittest.TestCase):
             timeout=5,
         )
         self.assertEqual(chunked.text, "203.0.113.9\n")
+
+    def test_hostnames_are_sent_to_the_proxy_for_dns(self) -> None:
+        encoded = _encode_socks_address("check.torproject.org")
+        self.assertEqual(encoded[:1], b"\x03")
+        self.assertIn(b"check.torproject.org", encoded)
+        self.assertEqual(_encode_socks_address("127.0.0.1")[:1], b"\x01")
+        self.assertEqual(_encode_socks_address("2001:db8::1")[:1], b"\x04")
 
     def test_parse_payload_formats(self) -> None:
         self.assertEqual(parse_exit_payload('{"IsTor": true, "IP": "203.0.113.9"}'), ("203.0.113.9", True))

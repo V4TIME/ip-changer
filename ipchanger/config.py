@@ -164,13 +164,25 @@ class Config:
             raise ConfigError("control_port must be between 1 and 65535")
         if not (1 <= self.socks_port <= 65535):
             raise ConfigError("socks_port must be between 1 and 65535")
+        for name in ("control_host", "socks_host", "cookie_path", "password", "user_agent"):
+            if not isinstance(getattr(self, name), str):
+                raise ConfigError(f"{name} must be a string")
         if not self.control_host.strip():
             raise ConfigError("control_host must not be empty")
         if not self.socks_host.strip():
             raise ConfigError("socks_host must not be empty")
-        if self.auth_method not in {"auto", "cookie", "password", "null"}:
+        if not isinstance(self.auth_method, str) or self.auth_method not in {
+            "auto",
+            "cookie",
+            "password",
+            "null",
+        }:
             raise ConfigError("auth_method must be auto, cookie, password or null")
-        if self.rotation_mode not in {"auto", "control", "socks"}:
+        if not isinstance(self.rotation_mode, str) or self.rotation_mode not in {
+            "auto",
+            "control",
+            "socks",
+        }:
             raise ConfigError("rotation_mode must be auto, control or socks")
         if self.auth_method == "password" and not self.password:
             raise ConfigError("auth_method=password requires a password")

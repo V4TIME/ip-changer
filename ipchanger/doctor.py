@@ -33,7 +33,10 @@ class Check:
 
 def _group_names() -> set[str]:
     names: set[str] = set()
-    for gid in os.getgroups():
+    # os.getgroups() omits the primary group; include it (and the effective
+    # gid) so a user whose primary group is debian-tor is not warned.
+    gids = {os.getgid(), os.getegid(), *os.getgroups()}
+    for gid in gids:
         try:
             names.add(grp.getgrgid(gid).gr_name)
         except (KeyError, OSError):

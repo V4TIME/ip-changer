@@ -66,6 +66,7 @@ class Rotator:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.time,
         use_lock: bool = True,
+        should_stop: Callable[[], bool] | None = None,
     ) -> None:
         self.config = config
         self.state_store = state_store or StateStore()
@@ -75,6 +76,41 @@ class Rotator:
         self.sleep = sleep
         self.clock = clock
         self.use_lock = use_lock
+        self.should_stop = should_stop
+
+    def _stopping(self) -> bool:
+        return self.should_stop is not None and bool(self.should_stop())
+
+    def _pause(self, seconds: float) -> bool:
+        """Sleep, waking early on shutdown. Returns True when stopping.
+
+        The stop-aware path is only used by the daemon, so deterministic unit
+        tests that inject a fake clock and sleep keep their old behaviour.
+        """
+
+        if self.should_stop is None:
+            self.sleep(seconds)
+            return False
+        deadline = time.monotonic() + max(0.0, seconds)
+        while not self._stopping():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            self.sleep(min(0.25, remaining))
+        return True
+
+    def _cancelled(self, started: float, mode: str, old_ip: str | None) -> RotationResult:
+        return RotationResult(
+            ok=False,
+            changed=False,
+            old_ip=old_ip,
+            new_ip=None,
+            is_tor=None,
+            source=None,
+            error="rotation cancelled because the daemon is stopping",
+            duration_ms=int((self.clock() - started) * 1000),
+            mode=mode,
+        )
 
     def fetch_ip(self, update_state: bool = True) -> ExitIP:
         result = self.ip_getter(self.config)
@@ -109,6 +145,8 @@ class Rotator:
 
     def _dispatch(self, verify: bool | None = None, wait: bool | None = None) -> RotationResult:
         mode = self.config.rotation_mode
+        if self._stopping():
+            return self._cancelled(self.clock(), mode, self.state_store.load().last_ip)
         if mode == "control":
             return self._rotate_control(verify=verify, wait=wait)
         if mode == "socks":
@@ -138,6 +176,8 @@ class Rotator:
         do_wait = self.config.wait_for_change if wait is None else wait
         state = self.state_store.load()
         old_ip = state.last_ip
+        if self._stopping():
+            return self._cancelled(started, "control", old_ip)
 
         # Establish a baseline when no IP is known. This also proves that the
         # SOCKS port works before sending a NEWNYM signal.
@@ -160,7 +200,11 @@ class Rotator:
             elapsed = self.clock() - float(state.last_newnym)
             remaining = max(0.0, float(self.config.min_interval) - elapsed)
             if remaining > 0:
-                self.sleep(remaining)
+                if self._pause(remaining):
+                    return self._cancelled(started, "control", old_ip)
+
+        if self._stopping():
+            return self._cancelled(started, "control", old_ip)
 
         state.last_attempt = self.clock()
         state.last_newnym = self.clock()
@@ -191,8 +235,10 @@ class Rotator:
         deadline = self.clock() + max(5.0, float(self.config.change_timeout))
         first = True
         while True:
-            if not first:
-                self.sleep(max(0.5, float(self.config.poll_interval)))
+            if self._stopping():
+                return self._cancelled(started, "control", old_ip)
+            if not first and self._pause(max(0.5, float(self.config.poll_interval))):
+                return self._cancelled(started, "control", old_ip)
             first = False
             try:
                 current = self.ip_getter(self.config)
@@ -227,6 +273,8 @@ class Rotator:
         do_wait = self.config.wait_for_change if wait is None else wait
         state = self.state_store.load()
         old_ip = state.last_ip
+        if self._stopping():
+            return self._cancelled(started, "socks", old_ip)
 
         if do_verify and old_ip is None:
             try:
@@ -270,6 +318,8 @@ class Rotator:
         deadline = self.clock() + max(5.0, float(self.config.change_timeout))
 
         while True:
+            if self._stopping():
+                return self._cancelled(started, "socks", old_ip)
             username, password = self._new_identity()
             attempts += 1
             try:
@@ -288,7 +338,8 @@ class Rotator:
                 last_check_error = str(exc)
             if attempts >= SOCKS_ATTEMPTS or self.clock() >= deadline:
                 break
-            self.sleep(max(0.5, float(self.config.poll_interval)))
+            if self._pause(max(0.5, float(self.config.poll_interval))):
+                return self._cancelled(started, "socks", old_ip)
 
         if new_ip is not None and old_ip is not None and new_ip == old_ip and do_wait:
             warning = (
