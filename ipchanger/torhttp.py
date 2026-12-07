@@ -75,8 +75,11 @@ def _encode_socks_address(host: str) -> bytes:
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
-        encoded = host.encode("idna")
-        if len(encoded) > 255:
+        try:
+            encoded = host.encode("idna")
+        except UnicodeError as exc:
+            raise ProxyError(f"invalid SOCKS5 hostname {host!r}: {exc}") from exc
+        if not encoded or len(encoded) > 255:
             raise ProxyError(f"hostname is too long for SOCKS5: {host}")
         return b"\x03" + bytes([len(encoded)]) + encoded
     if address.version == 4:
@@ -246,7 +249,7 @@ def _read_response(sock: socket.socket, url: str) -> HttpResponse:
         while len(body) < length:
             chunk = sock.recv(length - len(body))
             if not chunk:
-                break
+                raise IPCheckError("HTTP response ended before Content-Length bytes were read")
             body.extend(chunk)
         body = bytes(body[:length])
     else:
@@ -256,8 +259,8 @@ def _read_response(sock: socket.socket, url: str) -> HttpResponse:
         while True:
             try:
                 chunk = sock.recv(4096)
-            except socket.timeout:
-                break
+            except socket.timeout as exc:
+                raise IPCheckError("timed out reading HTTP response body") from exc
             if not chunk:
                 break
             body.extend(chunk)
@@ -286,6 +289,27 @@ def _bounded_decompress(body: bytes, encoding: str) -> bytes:
     return result
 
 
+def _parse_http_url(url: str) -> tuple[str, str, int, str]:
+    """Split a check URL, turning malformed ports and hosts into IPCheckError."""
+
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError as exc:
+        raise IPCheckError(f"invalid URL {url!r}: {exc}") from exc
+    if parsed.scheme not in {"http", "https"}:
+        raise IPCheckError(f"unsupported URL scheme: {parsed.scheme}")
+    if not host:
+        raise IPCheckError(f"URL has no host: {url}")
+    if port is None:
+        port = 443 if parsed.scheme == "https" else 80
+    elif port == 0:
+        raise IPCheckError(f"invalid URL {url!r}: port must be between 1 and 65535")
+    path = urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+    return parsed.scheme, host, port, path
+
+
 def http_get(
     url: str,
     proxy_host: str,
@@ -301,14 +325,7 @@ def http_get(
 
     current = url
     for _ in range(max_redirects + 1):
-        parsed = urlsplit(current)
-        if parsed.scheme not in {"http", "https"}:
-            raise IPCheckError(f"unsupported URL scheme: {parsed.scheme}")
-        if not parsed.hostname:
-            raise IPCheckError(f"URL has no host: {current}")
-        host = parsed.hostname
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        path = urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+        scheme, host, port, path = _parse_http_url(current)
         sock = socks5_connect(
             proxy_host,
             proxy_port,
@@ -319,7 +336,7 @@ def http_get(
             password=password,
         )
         try:
-            if parsed.scheme == "https":
+            if scheme == "https":
                 context = ssl_context or ssl.create_default_context()
                 sock = context.wrap_socket(sock, server_hostname=host)
             host_text = f"[{host}]" if ":" in host else host
@@ -340,7 +357,10 @@ def http_get(
             except OSError:
                 pass
         if response.status in {301, 302, 303, 307, 308} and "location" in response.headers:
-            current = urljoin(current, response.headers["location"])
+            try:
+                current = urljoin(current, response.headers["location"])
+            except ValueError as exc:
+                raise IPCheckError(f"invalid redirect from {current!r}: {exc}") from exc
             continue
         if response.status < 200 or response.status >= 300:
             raise IPCheckError(f"{current} returned HTTP {response.status} {response.reason}".strip())

@@ -9,6 +9,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, Iterable
+from urllib.parse import urlsplit
 
 APP_NAME = "ipchanger"
 DISPLAY_NAME = "IP Changer"
@@ -204,7 +205,14 @@ class Config:
         if not isinstance(self.check_urls, list) or not self.check_urls:
             raise ConfigError("check_urls must contain at least one URL")
         for url in self.check_urls:
-            if not isinstance(url, str) or not re.match(r"^https?://", url):
+            if not isinstance(url, str):
+                raise ConfigError(f"invalid check URL: {url!r}")
+            try:
+                parts = urlsplit(url)
+                port = parts.port  # raises ValueError for a malformed or out-of-range port
+            except ValueError as exc:
+                raise ConfigError(f"invalid check URL {url!r}: {exc}") from None
+            if parts.scheme not in {"http", "https"} or not parts.hostname or port == 0:
                 raise ConfigError(f"invalid check URL: {url!r}")
         for name in ("verify", "wait_for_change", "require_tor", "log_enabled"):
             if not isinstance(getattr(self, name), bool):

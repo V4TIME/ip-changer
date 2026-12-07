@@ -294,8 +294,18 @@ def _redact(config: Config) -> dict[str, Any]:
 
 def cmd_config(args: argparse.Namespace) -> int:
     path = Path(args.config).expanduser() if args.config else None
-    config = load_config(path)
     target = path or config_path()
+    if args.action == "reset":
+        # Reset must work even when the current file is corrupt or invalid;
+        # requiring it to load first would leave a broken config with no
+        # supported way to recover.
+        config = Config().validate()
+        save_config(config, target)
+        print(f"Configuration reset to defaults: {target}")
+        if running_pid():
+            print("Note: restart the daemon to apply this change: ipchanger restart")
+        return 0
+    config = load_config(path)
     if args.action == "list":
         values = _redact(config)
         if args.json:
@@ -339,13 +349,6 @@ def cmd_config(args: argparse.Namespace) -> int:
         save_config(config, target)
         shown = "***" if args.key == "password" and args.value else args.value
         print(f"{args.key} = {shown}")
-        if running_pid():
-            print("Note: restart the daemon to apply this change: ipchanger restart")
-        return 0
-    if args.action == "reset":
-        config = Config().validate()
-        save_config(config, target)
-        print(f"Configuration reset to defaults: {target}")
         if running_pid():
             print("Note: restart the daemon to apply this change: ipchanger restart")
         return 0

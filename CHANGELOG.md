@@ -3,12 +3,22 @@
 ## Unreleased
 
 - Malformed input now fails safely:
+  - a `check_urls` entry with an out-of-range or invalid port is rejected by
+    `config set`, and a malformed URL, redirect or over-long IDNA host that
+    reaches `http_get` becomes a clear check error instead of an uncaught
+    `ValueError`/`UnicodeEncodeError`;
+  - HTTP responses shorter than their `Content-Length`, and bodies that time
+    out mid-read, are rejected instead of being parsed as a truncated IP;
   - non-UTF-8 or wrong-typed config/state files are rejected or reset instead
     of crashing the CLI;
   - all boolean config values are type-checked;
   - HTTP check responses are capped at 1 MiB, including chunked bodies,
     decompression and chunk framing;
   - negative `Content-Length` values are rejected.
+- `ipchanger config reset` now recovers a corrupt or invalid config file
+  instead of requiring it to be deleted by hand.
+- `ipchanger stop` re-checks the daemon's command line before sending
+  `SIGKILL`, so a recycled PID cannot kill an unrelated process.
 - Permissions are tightened only where the app owns the path: a custom
   `--config` under a shared parent such as `/tmp` no longer chmods that parent,
   and new logs are created `0600` from the first byte.

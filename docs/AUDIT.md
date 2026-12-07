@@ -114,6 +114,24 @@ against the source; the confirmed ones are rows 14–16 and the rejected claims
 (truncated-chunk artifacts, nonexistent symbols, already-handled paths) are
 listed in `docs/AUDIT_TODO.md`.
 
+### Daily pass — 2026-12-07
+
+| # | Severity | Finding | Fix |
+| --- | --- | --- | --- |
+| 18 | **High** | `config set check_urls` accepted a URL with an out-of-range port; the next `ip`/`rotate` crashed with an uncaught `ValueError` from `urlsplit(...).port`. A redirect `Location` could reach the same path. | `Config.validate` rejects malformed scheme/host/port (including port 0); `http_get` turns malformed URLs and redirects into `IPCheckError` on every hop. |
+| 19 | **Medium** | A response shorter than its `Content-Length` was accepted and parsed, so a truncated plain-text IP could be reported as a different address. | A short body now raises `IPCheckError`. |
+| 20 | **Medium** | A response without `Content-Length`/chunking was accepted when the read timed out, with the same truncation risk. | A read timeout is now an error instead of a successful end of body. |
+| 21 | **Medium** | `daemon.stop` re-sent `SIGKILL` after the timeout without re-checking the process identity; a reused PID could kill an unrelated process. | The wait loop re-checks `is_our_process(pid)` and only sends `SIGKILL` while the command line still belongs to IP Changer. |
+| 22 | **Low** | `config reset` loaded the current config first, so a corrupt file could not be reset without deleting it by hand. | Reset writes defaults without loading the broken file. |
+| 23 | **Low** | A check URL with an over-long IDNA label raised an uncaught `UnicodeEncodeError` in the SOCKS address encoder. | IDNA failures become a `ProxyError`, which `get_exit_ip` already reports as a normal check error. |
+
+The daily sandbox downloaded the working tree through `get.sh`, installed it
+into an isolated Termux-style prefix, and exercised 127 checks: bootstrap
+failure paths, every CLI command, config/log edges, fake SOCKS5/control success
+paths, control and SOCKS rotation, the daemon lifecycle, panel views/toggles,
+HTTP failure paths, and the uninstaller. All 127 passed. The sandbox, tarball,
+harness and fake servers were deleted afterwards.
+
 ### Not verified here
 
 - **Orbot itself was not available here.** SOCKS rotation was proven against a

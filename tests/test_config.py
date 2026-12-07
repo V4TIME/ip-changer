@@ -79,6 +79,20 @@ class ConfigTests(unittest.TestCase):
         config = set_config_value(config, "check_urls", "https://example.com/ip,https://example.org/ip")
         self.assertEqual(len(config.check_urls), 2)
 
+    def test_invalid_check_urls_are_rejected(self) -> None:
+        for url in (
+            "ftp://example.com/ip",
+            "http://",
+            "http://:80/ip",
+            "http://example.com:99999/ip",
+            "http://example.com:0/ip",
+            "http://[::1/ip",
+            123,
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(ConfigError):
+                    Config(check_urls=[url]).validate()
+
     def test_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.json"

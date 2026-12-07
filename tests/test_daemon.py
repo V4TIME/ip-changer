@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,6 +38,33 @@ class DaemonTests(unittest.TestCase):
         command = popen.call_args.args[0]
         self.assertLess(command.index("--config"), command.index("run"))
         self.assertEqual(command[command.index("--config") + 1], str(config_file))
+
+    def test_stop_does_not_sigkill_a_reused_pid(self) -> None:
+        signals = []
+        with (
+            patch("ipchanger.daemon.running_pid", return_value=4242),
+            patch("ipchanger.daemon.pid_alive", return_value=True),
+            patch("ipchanger.daemon.is_our_process", return_value=False),
+            patch("ipchanger.daemon.remove_pid"),
+            patch("ipchanger.daemon.StateStore"),
+            patch("ipchanger.daemon.os.kill", side_effect=lambda pid, sig: signals.append(sig)),
+        ):
+            self.assertTrue(daemon.stop(timeout=1.0))
+        self.assertEqual(signals, [signal.SIGTERM])
+
+    def test_stop_sigkills_a_daemon_that_ignores_sigterm(self) -> None:
+        signals = []
+        with (
+            patch("ipchanger.daemon.running_pid", return_value=4242),
+            patch("ipchanger.daemon.pid_alive", return_value=True),
+            patch("ipchanger.daemon.is_our_process", return_value=True),
+            patch("ipchanger.daemon.remove_pid"),
+            patch("ipchanger.daemon.StateStore"),
+            patch("ipchanger.daemon.time.sleep"),
+            patch("ipchanger.daemon.os.kill", side_effect=lambda pid, sig: signals.append(sig)),
+        ):
+            self.assertTrue(daemon.stop(timeout=0.01))
+        self.assertEqual(signals, [signal.SIGTERM, signal.SIGKILL])
 
 
 if __name__ == "__main__":

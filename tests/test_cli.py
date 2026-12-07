@@ -57,6 +57,16 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("at least 10", err)
 
+    def test_config_reset_recovers_a_corrupt_file(self) -> None:
+        path = Path(self.env["IPCHANGER_CONFIG_DIR"]) / "config.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{broken", encoding="utf-8")
+        code, _, err = self.run_cli("config", "reset")
+        self.assertEqual(code, 0, err)
+        code, out, err = self.run_cli("config", "get", "interval")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), "120")
+
     def test_empty_logs(self) -> None:
         code, out, err = self.run_cli("logs")
         self.assertEqual(code, 0, err)

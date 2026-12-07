@@ -34,6 +34,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if self.path == "/bad-redirect":
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1:99999/json")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.path == "/chunked":
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
@@ -197,12 +203,35 @@ class TorHttpTests(unittest.TestCase):
         )
         self.assertEqual(chunked.text, "203.0.113.9\n")
 
+    def test_malformed_urls_are_ipcheck_errors(self) -> None:
+        for url in (
+            "http://127.0.0.1:99999/json",
+            "http://127.0.0.1:0/json",
+            "http://:80/json",
+            "http://[::1/json",
+            "ftp://example.com/json",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(IPCheckError):
+                    http_get(url, "127.0.0.1", self.proxy.port, timeout=1)
+
+    def test_malformed_redirect_is_an_ipcheck_error(self) -> None:
+        with self.assertRaises(IPCheckError):
+            http_get(
+                f"http://127.0.0.1:{self.http_port}/bad-redirect",
+                "127.0.0.1",
+                self.proxy.port,
+                timeout=5,
+            )
+
     def test_hostnames_are_sent_to_the_proxy_for_dns(self) -> None:
         encoded = _encode_socks_address("check.torproject.org")
         self.assertEqual(encoded[:1], b"\x03")
         self.assertIn(b"check.torproject.org", encoded)
         self.assertEqual(_encode_socks_address("127.0.0.1")[:1], b"\x01")
         self.assertEqual(_encode_socks_address("2001:db8::1")[:1], b"\x04")
+        with self.assertRaises(ProxyError):
+            _encode_socks_address("a" * 80 + ".com")
 
     def test_parse_payload_formats(self) -> None:
         self.assertEqual(parse_exit_payload('{"IsTor": true, "IP": "203.0.113.9"}'), ("203.0.113.9", True))
@@ -322,6 +351,21 @@ class BoundedBodyTests(unittest.TestCase):
             b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
         )
         self.assertEqual(response.body, b"ok")  # type: ignore[attr-defined]
+
+    def test_truncated_content_length_is_rejected(self) -> None:
+        with self.assertRaises(IPCheckError):
+            self._respond(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort")
+
+    def test_body_read_timeout_is_an_error(self) -> None:
+        client, server = socket.socketpair()
+        try:
+            server.sendall(b"HTTP/1.1 200 OK\r\n\r\n203.0.113.9")
+            client.settimeout(0.05)
+            with self.assertRaises(IPCheckError):
+                _read_response(client, "http://example.invalid/")
+        finally:
+            client.close()
+            server.close()
 
 
 if __name__ == "__main__":

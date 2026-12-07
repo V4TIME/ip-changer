@@ -39,8 +39,8 @@
    Do instead: assume the terminal background; check contrast on dark themes and note the light-theme gap.
 3. **[2026-12-02] Shutdown must interrupt a rotation retry loop**
    Do instead: wire `rotator.should_stop = scheduler.stop_event.is_set`; make retry/verification waits wake and return a cancelled result.
-4. **[2026-12-01] Config values are used as strings without coercion**
-   Do instead: type-check `control_host`, `socks_host`, `cookie_path`, `password`, `user_agent`, `auth_method`, `rotation_mode` and raise `ConfigError`.
+4. **[2026-12-07] Config validation must cover every field, and URLs at every hop**
+   Do instead: type-check string fields, reject a bad scheme/host/port in `Config.validate`, and repeat URL validation in `http_get` for redirects; `urlsplit(...).port` raises `ValueError`.
 5. **[2026-12-01] Session uptime must reset per daemon run**
    Do instead: set `started_at` and clear `next_rotation` in `Scheduler.run`, `cmd_run`, and `daemon.start`.
 6. **[2026-12-01] `doctor` must count the primary group as `debian-tor`**

@@ -12,6 +12,7 @@ from pathlib import Path
 from .config import Config, daemon_log_path, ensure_private_dir, pid_path
 from .state import (
     StateStore,
+    is_our_process,
     pid_alive,
     read_pid,
     remove_pid,
@@ -126,11 +127,16 @@ def stop(timeout: float = 10.0) -> bool:
         raise DaemonError(f"could not stop pid {pid}: {exc}") from exc
 
     deadline = time.monotonic() + timeout
+    stopped = False
     while time.monotonic() < deadline:
-        if not pid_alive(pid):
+        # Re-check the command line as well as liveness: the original daemon
+        # may have exited and the kernel may have reused its PID for an
+        # unrelated process while we wait.
+        if not pid_alive(pid) or not is_our_process(pid):
+            stopped = True
             break
         time.sleep(0.1)
-    else:
+    if not stopped and is_our_process(pid):
         try:
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
